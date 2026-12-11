@@ -175,6 +175,13 @@ final class InterpreterViewModel: ObservableObject {
         }
     }
 
+    /// 원문(위쪽) 자막 전체
+    var originalText: String {
+        var parts = lines.map { $0.original }
+        if !partial.isEmpty { parts.append(partial) }
+        return parts.joined(separator: "\n")
+    }
+
     /// 내보내기용 전체 자막
     var transcriptText: String {
         lines.map { "\($0.original)\n\($0.translated)" }.joined(separator: "\n\n")
@@ -191,6 +198,7 @@ final class InterpreterViewModel: ObservableObject {
 
     func clear() {
         lines.removeAll()
+        pendingLines.removeAll()
         partial = ""
         partialTranslation = ""
     }
@@ -350,6 +358,7 @@ struct InterpreterView: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject var vm: InterpreterViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var copiedToast = false
 
     private let currentSize: CGFloat = 19   // 지금 들리는 문장
     private let pastSize: CGFloat = 14      // 지나간 문장
@@ -388,6 +397,40 @@ struct InterpreterView: View {
                 }
             }
             ToolbarItem(placement: .principal) { languageBar }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                // 원문(영어) 자막 복사
+                Button {
+                    UIPasteboard.general.string = vm.originalText
+                    withAnimation { copiedToast = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        withAnimation { copiedToast = false }
+                    }
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 15))
+                }
+                .disabled(vm.lines.isEmpty && vm.partial.isEmpty)
+                // 원문·번역 화면 지우기
+                Button {
+                    vm.clear()
+                } label: {
+                    Image(systemName: "eraser")
+                        .font(.system(size: 15))
+                }
+                .disabled(vm.lines.isEmpty && vm.partial.isEmpty)
+            }
+        }
+        .overlay(alignment: .top) {
+            if copiedToast {
+                Text("\(settings.theirLang.name) 자막을 복사했습니다")
+                    .font(.caption)
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Color.black.opacity(0.75)))
+                    .padding(.top, 6)
+                    .transition(.opacity)
+            }
         }
         .onChange(of: settings.theirLangID) { vm.languageChanged() }
         .onDisappear { vm.stop() }
