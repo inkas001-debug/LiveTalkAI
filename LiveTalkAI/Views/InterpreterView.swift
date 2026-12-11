@@ -28,6 +28,7 @@ final class InterpreterViewModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var bigCard: BigCard?
     @Published var photoBusy = false
+    @Published var hint: String?
 
     private let streamer = SpeechStreamer()
     private let settings = AppSettings.shared
@@ -37,13 +38,18 @@ final class InterpreterViewModel: ObservableObject {
     private var segmentGen = 0
     private var pendingPartial: String?
     private var partialInFlight = false
+    /// 화면에 먼저 표시했지만 아직 확정되지 않은 문장들 (순서대로)
+    private var pendingLines: [UUID] = []
 
     init() {
         streamer.onPartial = { [weak self] text in
             MainActor.assumeIsolated { self?.handlePartial(text) }
         }
-        streamer.onFinal = { [weak self] text in
-            MainActor.assumeIsolated { self?.handleFinal(text) }
+        streamer.onSegmentEnd = { [weak self] text, tag in
+            MainActor.assumeIsolated { self?.handleSegmentEnd(text, mine: tag == 1) }
+        }
+        streamer.onFinal = { [weak self] text, tag in
+            MainActor.assumeIsolated { self?.handleFinal(text, mine: tag == 1) }
         }
         streamer.onError = { [weak self] msg in
             MainActor.assumeIsolated { self?.errorMessage = msg }
@@ -72,9 +78,12 @@ final class InterpreterViewModel: ObservableObject {
         do {
             routeInfo = try AudioRouteManager.configure(micMode: settings.micMode)
             streamer.silenceInterval = settings.silenceSeconds
+            myTurn = false
+            streamer.tag = 0
             try streamer.start(localeID: sourceLang.speechLocale, onDevice: settings.onDeviceSpeech)
             Speaker.shared.pauseTarget = streamer
             isRunning = true
+            updateHint()
             UIApplication.shared.isIdleTimerDisabled = true
             observeRouteChanges()
         } catch {
@@ -84,7 +93,9 @@ final class InterpreterViewModel: ObservableObject {
     }
 
     func stop() {
+        if isRunning { streamer.flushNow() }   // 말하던 문장까지 번역
         streamer.stop()
+        pendingLines.removeAll()
         isRunning = false
         myTurn = false
         partial = ""
@@ -108,12 +119,22 @@ final class InterpreterViewModel: ObservableObject {
         guard myTurn != value else { return }
         if flushFirst { streamer.flush() }   // 지금까지 들은 말은 이전 방향으로 번역
         myTurn = value
+        streamer.tag = value ? 1 : 0
         guard isRunning else { return }
         do {
             try streamer.switchLanguage(localeID: sourceLang.speechLocale)
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// 번역 음성을 아이폰 스피커로 읽으면 마이크에 섞여 원문을 놓침
+    func updateHint() {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        let onSpeaker = outputs.contains { $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver }
+        hint = (isRunning && onSpeaker && settings.speakTranslation)
+            ? "번역 음성이 스피커로 나오면 마이크에 섞여 원문을 놓칠 수 있어요. 이어폰을 쓰거나 위의 음성 버튼을 끄세요."
+            : nil
     }
 
     func clear() {
@@ -163,6 +184,7 @@ final class InterpreterViewModel: ObservableObject {
                 } else {
                     self.routeInfo = AudioRouteManager.routeDescription()
                 }
+                self.updateHint()
             }
         }
     }
@@ -178,22 +200,35 @@ final class InterpreterViewModel: ObservableObject {
         }
     }
 
-    private func handleFinal(_ text: String) {
+    /// 문장 경계: 미리보기 번역과 함께 바로 화면에 올림
+    private func handleSegmentEnd(_ text: String, mine: Bool) {
         let preview = partialTranslation
         segmentGen += 1
         pendingPartial = nil
         partial = ""
         partialTranslation = ""
-        let mine = myTurn
-        let from = mine ? settings.myLang : settings.theirLang
-        let to = mine ? settings.theirLang : settings.myLang
         let line = Line(original: text, translated: preview.isEmpty ? "번역 중…" : preview + " …", mine: mine)
+        lines.append(line)
+        pendingLines.append(line.id)
         if mine {
             // 내 말 한 문장이 끝나면 다시 상대 말을 듣도록 자동 복귀
             setMyTurn(false, flushFirst: false)
         }
-        lines.append(line)
-        let id = line.id
+    }
+
+    /// 확정 문장: 원문을 최종본으로 바꾸고 번역
+    private func handleFinal(_ text: String, mine: Bool) {
+        let id: UUID
+        if pendingLines.isEmpty {
+            let line = Line(original: text, translated: "번역 중…", mine: mine)
+            lines.append(line)
+            id = line.id
+        } else {
+            id = pendingLines.removeFirst()
+            update(id) { $0.original = text }
+        }
+        let from = mine ? settings.myLang : settings.theirLang
+        let to = mine ? settings.theirLang : settings.myLang
         Task {
             do {
                 let result = try await TranslationService.translate(text, from: from, to: to, forward: !mine)
@@ -313,6 +348,7 @@ struct InterpreterView: View {
                 Button {
                     settings.speakTranslation.toggle()
                     if !settings.speakTranslation { Speaker.shared.stop() }
+                    vm.updateHint()
                 } label: {
                     Label(settings.speakTranslation ? "음성 켜짐" : "음성 꺼짐",
                           systemImage: settings.speakTranslation ? "speaker.wave.2.fill" : "speaker.slash.fill")
@@ -332,6 +368,8 @@ struct InterpreterView: View {
             }
             if let e = vm.errorMessage {
                 Text(e).font(.caption).foregroundStyle(Color.red)
+            } else if let h = vm.hint {
+                Text(h).font(.caption2).foregroundStyle(Color.orange)
             } else if !vm.routeInfo.isEmpty {
                 Text(vm.routeInfo).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }

@@ -30,7 +30,7 @@ final class ChatViewModel: ObservableObject {
         streamer.onPartial = { [weak self] text in
             MainActor.assumeIsolated { self?.partial = text }
         }
-        streamer.onFinal = { [weak self] text in
+        streamer.onFinal = { [weak self] text, _ in
             MainActor.assumeIsolated { self?.appendDictation(text) }
         }
     }
@@ -96,7 +96,7 @@ final class ChatViewModel: ObservableObject {
 
     func toggleListening() {
         if listening {
-            streamer.flush()
+            streamer.flushNow()
             stopListening()
             if settings.autoSendVoice { send() }
             return

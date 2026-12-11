@@ -48,7 +48,7 @@ enum AudioRouteManager {
         let useBluetoothMic = (micMode == .bluetooth) || (micMode == .auto && airpods)
 
         // A2DP: 이어폰으로 고음질 출력 / defaultToSpeaker: 이어폰 없을 때 스피커로
-        var options: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker]
+        var options: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker, .mixWithOthers]
         if useBluetoothMic {
             options.insert(.allowBluetooth)
             #if compiler(>=6.2)
@@ -121,10 +121,25 @@ final class BufferSink {
 final class SpeechStreamer {
     /// 말하는 중간 결과 (빈 문자열이면 지움)
     var onPartial: ((String) -> Void)?
-    /// 한 문장이 끝났을 때
-    var onFinal: ((String) -> Void)?
+    /// 문장 경계 — 화면에 바로 표시하기 위한 임시 문장 (tag: 0 상대, 1 나)
+    var onSegmentEnd: ((String, Int) -> Void)?
+    /// 확정된 문장 (onSegmentEnd 와 같은 순서로 하나씩 옴)
+    var onFinal: ((String, Int) -> Void)?
     var onError: ((String) -> Void)?
+
     var silenceInterval: TimeInterval = 1.2
+    /// 쉬지 않고 계속 말할 때(뉴스 등) 강제로 문장을 나누는 기준
+    var maxSegmentSeconds: TimeInterval = 10
+    var maxSegmentChars = 140
+    /// 지금 듣는 말의 표시 (0: 상대, 1: 나)
+    var tag = 0
+
+    private struct Pending {
+        var text: String
+        var tag: Int
+        var done = false
+        var task: SFSpeechRecognitionTask?
+    }
 
     private let engine = AVAudioEngine()
     private let sink = BufferSink()
@@ -133,9 +148,12 @@ final class SpeechStreamer {
     private var currentRequest: SFSpeechAudioBufferRecognitionRequest?
     private var generation = 0
     private var currentText = ""
+    private var segmentStart = Date()
     private var silenceTimer: Timer?
     private var onDevice = false
     private var errorCount = 0
+    private var pending: [Int: Pending] = [:]
+    private var pendingOrder: [Int] = []
     private(set) var isRunning = false
 
     var paused: Bool {
@@ -176,12 +194,31 @@ final class SpeechStreamer {
         finalizeSegment(emit: false)
     }
 
-    /// 지금까지 들은 말을 문장으로 확정
+    /// 지금까지 들은 말을 문장으로 나눔 (확정은 잠시 뒤 onFinal 로)
     func flush() {
         finalizeSegment(emit: true)
     }
 
+    /// 기다리지 않고 지금 들은 말까지 모두 바로 확정
+    func flushNow() {
+        resolveAllPending()
+        let text = currentText.trimmed
+        silenceTimer?.invalidate()
+        silenceTimer = nil
+        task?.cancel()
+        task = nil
+        currentRequest?.endAudio()
+        currentRequest = nil
+        sink.set(nil)
+        currentText = ""
+        generation += 1
+        if isRunning { startTask() }
+        onPartial?("")
+        if !text.isEmpty { onFinal?(text, tag) }
+    }
+
     func stop() {
+        resolveAllPending()
         silenceTimer?.invalidate()
         silenceTimer = nil
         generation += 1
@@ -209,25 +246,41 @@ final class SpeechStreamer {
         generation += 1
         let gen = generation
         currentText = ""
+        segmentStart = Date()
 
         task = rec.recognitionTask(with: req) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let isFinal = result?.isFinal ?? false
             let failed = (error != nil)
             DispatchQueue.main.async {
-                guard let self, gen == self.generation else { return }
-                if let text, text != self.currentText {
-                    self.currentText = text
-                    self.errorCount = 0
-                    self.onPartial?(text)
-                    self.scheduleSilenceTimer()
-                }
-                if isFinal {
-                    self.finalizeSegment(emit: true)
-                } else if failed {
-                    self.handleError()
+                guard let self else { return }
+                if gen == self.generation {
+                    self.handleCurrent(text: text, isFinal: isFinal, failed: failed)
+                } else if let p = self.pending[gen], !p.done {
+                    // 이미 나눈 문장: 마지막 단어까지 포함된 최종 결과로 교체
+                    if let text, !text.trimmed.isEmpty { self.pending[gen]?.text = text }
+                    if isFinal || failed { self.resolve(gen) }
                 }
             }
+        }
+    }
+
+    private func handleCurrent(text: String?, isFinal: Bool, failed: Bool) {
+        if let text, text != currentText {
+            currentText = text
+            errorCount = 0
+            onPartial?(text)
+            scheduleSilenceTimer()
+            // 쉬지 않고 이어지는 말은 일정 길이마다 나눔
+            if !isFinal && (Date().timeIntervalSince(segmentStart) > maxSegmentSeconds || text.count > maxSegmentChars) {
+                finalizeSegment(emit: true)
+                return
+            }
+        }
+        if isFinal {
+            finalizeSegment(emit: true, alreadyFinal: true)
+        } else if failed {
+            handleError()
         }
     }
 
@@ -240,7 +293,7 @@ final class SpeechStreamer {
 
     private func handleError() {
         if !currentText.trimmed.isEmpty {
-            finalizeSegment(emit: true)
+            finalizeSegment(emit: true, alreadyFinal: true)
             return
         }
         // 무음 등으로 끊긴 경우 조용히 다시 시작
@@ -261,20 +314,69 @@ final class SpeechStreamer {
         }
     }
 
-    private func finalizeSegment(emit: Bool) {
+    /// 문장 나누기: 새 인식을 바로 시작해 소리를 놓치지 않고,
+    /// 이전 인식은 끝까지 마무리하게 둬서 마지막 단어까지 받음
+    private func finalizeSegment(emit: Bool, alreadyFinal: Bool = false) {
         silenceTimer?.invalidate()
         silenceTimer = nil
         let text = currentText.trimmed
-        generation += 1
-        task?.cancel()
+        let oldGen = generation
+        let oldTask = task
+        let oldRequest = currentRequest
         task = nil
-        currentRequest?.endAudio()
         currentRequest = nil
-        sink.set(nil)
         currentText = ""
-        if isRunning { startTask() }
+
+        if emit && !text.isEmpty {
+            pending[oldGen] = Pending(text: text, tag: tag, done: alreadyFinal, task: oldTask)
+            pendingOrder.append(oldGen)
+            if alreadyFinal {
+                oldTask?.cancel()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    self?.resolve(oldGen)
+                }
+            }
+        } else {
+            oldTask?.cancel()
+        }
+
+        if isRunning {
+            startTask()          // 새 요청이 곧바로 소리를 받음
+        } else {
+            generation += 1
+            sink.set(nil)
+        }
+        oldRequest?.endAudio()   // 이전 요청은 받은 소리까지만 마무리
+
         onPartial?("")
-        if emit && !text.isEmpty { onFinal?(text) }
+        if emit && !text.isEmpty { onSegmentEnd?(text, tag) }
+        flushResolved()
+    }
+
+    private func resolve(_ gen: Int) {
+        guard let p = pending[gen], !p.done else { return }
+        pending[gen]?.done = true
+        p.task?.cancel()
+        flushResolved()
+    }
+
+    private func resolveAllPending() {
+        for g in pendingOrder {
+            pending[g]?.done = true
+            pending[g]?.task?.cancel()
+        }
+        flushResolved()
+    }
+
+    /// 순서대로 확정된 문장 전달
+    private func flushResolved() {
+        while let first = pendingOrder.first, let p = pending[first], p.done {
+            pendingOrder.removeFirst()
+            pending[first] = nil
+            let text = p.text.trimmed
+            if !text.isEmpty { onFinal?(text, p.tag) }
+        }
     }
 }
 
