@@ -7,6 +7,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             languageSection
+            aiSection
             interpreterSection
             chatSection
             keySection
@@ -35,13 +36,64 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: AI 번역 (선택, 유료)
+
+    @State private var usageTick = 0
+    @State private var aiMessage: String?
+
+    private var aiSection: some View {
+        Section {
+            Toggle("AI로 최종 번역 다듬기", isOn: Binding(
+                get: { settings.aiRefine },
+                set: { on in
+                    if on && !KeychainStore.hasKey(settings.refineEngine) {
+                        aiMessage = "\(settings.refineEngine.shortTitle) API 키를 아래 'API 키'에 먼저 넣어 주세요."
+                        settings.aiRefine = false
+                    } else {
+                        aiMessage = nil
+                        settings.aiRefine = on
+                    }
+                }))
+            if let aiMessage {
+                Text(aiMessage).font(.footnote).foregroundStyle(Color.orange)
+            }
+            Picker("AI 엔진", selection: $settings.refineEngine) {
+                ForEach(Engine.aiEngines) { e in
+                    Text(e.shortTitle + (KeychainStore.hasKey(e) ? "" : " (키 없음)")).tag(e)
+                }
+            }
+            Picker("하루 사용 한도", selection: $settings.aiDailyLimit) {
+                Text("제한 없음").tag(0)
+                Text("5,000자").tag(5_000)
+                Text("20,000자").tag(20_000)
+                Text("50,000자").tag(50_000)
+                Text("100,000자").tag(100_000)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                let _ = usageTick
+                Text("이번 달: \(AIUsage.monthSentences)문장 · \(AIUsage.monthChars.formatted())자")
+                Text("오늘: \(AIUsage.todayChars.formatted())자" +
+                     (settings.aiDailyLimit > 0 ? " / \(settings.aiDailyLimit.formatted())자" : ""))
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            Button("사용량 초기화") {
+                AIUsage.reset()
+                usageTick += 1
+            }
+            .font(.footnote)
+        } header: {
+            Text("AI 번역 (선택, 유료)")
+        } footer: {
+            Text("끄면 전부 애플 번역(무료·오프라인)입니다. 켜면 말하는 동안은 애플 번역으로 빠르게 보여 주고, 문장이 끝나면 AI가 앞 문장 흐름까지 보고 다듬어 바꿉니다(✨ 표시). AI가 늦거나 실패하면 애플 번역을 그대로 씁니다. 한도를 넘으면 그날은 자동으로 애플 번역만 씁니다. 사진 번역에도 같은 설정이 적용됩니다.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiUsageChanged)) { _ in usageTick += 1 }
+    }
+
     // MARK: 통역
 
     private var interpreterSection: some View {
         Section {
-            Picker("번역 엔진", selection: $settings.translateEngine) {
-                ForEach(Engine.allCases) { e in Text(e.title).tag(e) }
-            }
             Toggle("새 음성인식 엔진 (iOS 26, 빠른 말·뉴스에 강함)", isOn: $settings.useNewRecognizer)
             Toggle("말하는 중 실시간 번역 미리보기 (무료)", isOn: $settings.livePartial)
             Picker("마이크", selection: $settings.micMode) {
@@ -90,7 +142,7 @@ struct SettingsView: View {
                 APIKeyRow(engine: e)
             }
         } header: {
-            Text("API 키 (AI 번역 엔진용)")
+            Text("API 키 (AI 번역용)")
         } footer: {
             Text("번역 엔진을 애플 대신 AI로 고를 때만 필요합니다. 키는 이 아이폰의 키체인에 암호화되어 저장되고, GitHub나 다른 곳으로 보내지지 않습니다.")
         }

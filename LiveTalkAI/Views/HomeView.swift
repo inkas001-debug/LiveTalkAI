@@ -121,7 +121,7 @@ struct HomeView: View {
             Image(systemName: "globe")
             Text("\(settings.theirLang.name) → \(settings.myLang.name)")
             Spacer()
-            Text("번역: \(settings.translateEngine.shortTitle)  ·  대화: \(settings.chatApp.title)")
+            Text("번역: \(settings.aiRefine ? "애플+" + settings.refineEngine.shortTitle : "애플")  ·  대화: \(settings.chatApp.title)")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)

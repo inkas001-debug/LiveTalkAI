@@ -12,6 +12,7 @@ final class InterpreterViewModel: ObservableObject {
         var translated: String
         var mine: Bool
         var failed = false
+        var byAI = false
     }
 
     struct BigCard: Identifiable {
@@ -297,25 +298,86 @@ final class InterpreterViewModel: ObservableObject {
         }
         let from = mine ? settings.myLang : settings.theirLang
         let to = mine ? settings.theirLang : settings.myLang
+        let context = recentContext(before: id, mine: mine)
+        let aiEngine = TranslationService.activeAIEngine
+        if settings.aiRefine && aiEngine == nil && !AIUsage.allowed(dailyLimit: settings.aiDailyLimit) {
+            hint = "오늘 AI 번역 한도에 도달해 애플 번역으로 바꿨습니다."
+        }
         Task {
+            // 1) 애플 번역 (빠름·무료) — 먼저 보여 줌
+            var appleResult: String?
             do {
-                let result = try await TranslationService.translate(text, from: from, to: to, forward: !mine)
-                update(id) { $0.translated = result }
-                if mine {
-                    if settings.showCardForMine { bigCard = BigCard(text: result) }
-                    if settings.speakMine {
-                        Speaker.shared.speak(result, lang: to.ttsCode, rate: settings.speechRate, toSpeaker: settings.mineToSpeaker)
-                    }
-                } else if settings.speakTranslation {
-                    Speaker.shared.speak(result, lang: to.ttsCode, rate: settings.speechRate)
+                let r: String
+                if from.id == to.id {
+                    r = text
+                } else {
+                    r = try await TranslationService.appleTranslate(text, forward: !mine)
+                }
+                appleResult = r
+                update(id) {
+                    $0.translated = r
+                    $0.failed = false
                 }
             } catch {
+                if aiEngine == nil {
+                    update(id) {
+                        $0.translated = "⚠️ " + error.localizedDescription
+                        $0.failed = true
+                    }
+                    return
+                }
+            }
+
+            guard let engine = aiEngine, from.id != to.id else {
+                if let r = appleResult { speakResult(r, mine: mine, to: to) }
+                return
+            }
+
+            // 2) AI 로 다듬기 — 3초 안에 오면 그걸 읽어 주고, 늦으면 애플 번역을 먼저 읽음
+            let aiTask = Task {
+                try await TranslationService.aiTranslate(text, from: from, to: to, context: context, engine: engine)
+            }
+            if let ai = await TranslationService.result(of: aiTask, within: 3) {
+                applyAI(ai, id: id)
+                speakResult(ai, mine: mine, to: to)
+                return
+            }
+            if let r = appleResult { speakResult(r, mine: mine, to: to) }
+            // 늦게라도 (최대 12초) 오면 글자만 교체
+            if let ai = await TranslationService.result(of: aiTask, within: 9) {
+                applyAI(ai, id: id)
+            } else if appleResult == nil {
                 update(id) {
-                    $0.translated = "⚠️ " + error.localizedDescription
+                    $0.translated = "⚠️ 번역하지 못했습니다."
                     $0.failed = true
                 }
             }
         }
+    }
+
+    private func applyAI(_ text: String, id: UUID) {
+        update(id) {
+            $0.translated = text
+            $0.byAI = true
+            $0.failed = false
+        }
+    }
+
+    private func speakResult(_ result: String, mine: Bool, to: Lang) {
+        if mine {
+            if settings.showCardForMine { bigCard = BigCard(text: result) }
+            if settings.speakMine {
+                Speaker.shared.speak(result, lang: to.ttsCode, rate: settings.speechRate, toSpeaker: settings.mineToSpeaker)
+            }
+        } else if settings.speakTranslation {
+            Speaker.shared.speak(result, lang: to.ttsCode, rate: settings.speechRate)
+        }
+    }
+
+    /// AI 에게 참고로 보낼 직전 문장들 (같은 방향, 최대 3개)
+    private func recentContext(before id: UUID, mine: Bool) -> [String] {
+        guard let idx = lines.firstIndex(where: { $0.id == id }) else { return [] }
+        return lines[..<idx].filter { $0.mine == mine && !$0.failed }.suffix(3).map { $0.original }
     }
 
     /// 메뉴판·표지판 사진 → 글자 인식 → 내 언어로 번역
@@ -358,7 +420,7 @@ struct InterpreterView: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject var vm: InterpreterViewModel
     @Environment(\.dismiss) private var dismiss
-    @State private var copiedToast = false
+    @State private var toastText: String?
     /// 통역 중에는 위·아래 버튼을 숨기고, 화면을 만지면 잠깐 보여 줌
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
@@ -426,13 +488,23 @@ struct InterpreterView: View {
             }
             ToolbarItem(placement: .principal) { languageBar }
             ToolbarItemGroup(placement: .topBarTrailing) {
+                // AI 로 최종 번역 다듬기 켜기/끄기
+                Button {
+                    toggleAI()
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "sparkles").font(.system(size: 11))
+                        Text("AI").font(.system(size: 12, weight: .bold))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(settings.aiRefine ? Color.purple : Color(.systemGray5)))
+                    .foregroundStyle(settings.aiRefine ? Color.white : Color.secondary)
+                }
                 // 원문(영어) 자막 복사
                 Button {
                     UIPasteboard.general.string = vm.originalText
-                    withAnimation { copiedToast = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                        withAnimation { copiedToast = false }
-                    }
+                    showToast("\(settings.theirLang.name) 자막을 복사했습니다")
                 } label: {
                     Image(systemName: "doc.on.doc")
                         .font(.system(size: 15))
@@ -449,8 +521,8 @@ struct InterpreterView: View {
             }
         }
         .overlay(alignment: .top) {
-            if copiedToast {
-                Text("\(settings.theirLang.name) 자막을 복사했습니다")
+            if let toastText {
+                Text(toastText)
                     .font(.caption)
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 14)
@@ -464,6 +536,25 @@ struct InterpreterView: View {
         .onDisappear {
             hideTask?.cancel()
             vm.stop()
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toastText = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            withAnimation { if toastText == text { toastText = nil } }
+        }
+    }
+
+    private func toggleAI() {
+        if settings.aiRefine {
+            settings.aiRefine = false
+            showToast("AI 다듬기 끔 · 애플 번역(무료)만 사용")
+        } else if !KeychainStore.hasKey(settings.refineEngine) {
+            showToast("설정 → API 키에 \(settings.refineEngine.shortTitle) 키를 넣어 주세요")
+        } else {
+            settings.aiRefine = true
+            showToast("AI 다듬기 켬 · \(settings.refineEngine.shortTitle)")
         }
     }
 
@@ -525,7 +616,13 @@ struct InterpreterView: View {
                     }
                     ForEach(Array(vm.lines.enumerated()), id: \.element.id) { index, line in
                         let isCurrent = index == vm.lines.count - 1 && live.isEmpty
-                        Text(original ? line.original : line.translated)
+                        Group {
+                            if !original && line.byAI {
+                                Text("\(line.translated) \(Image(systemName: "sparkles"))")
+                            } else {
+                                Text(original ? line.original : line.translated)
+                            }
+                        }
                             .font(.system(size: isCurrent ? currentSize : pastSize,
                                           weight: isCurrent ? .medium : .regular))
                             .lineSpacing(isCurrent ? 4 : 2)

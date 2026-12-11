@@ -84,48 +84,83 @@ final class AppleTranslator: ObservableObject {
 // MARK: - 번역 진입점 (애플 또는 AI)
 
 enum TranslationService {
-    /// 사진 번역: 원문 언어(nil 이면 자동 감지) → 고른 언어
-    static func translatePhoto(_ text: String, source: Lang?, target: Lang) async throws -> String {
-        if let source, source.id == target.id { return text }
+
+    /// 지금 AI 번역을 쓸 수 있으면 그 엔진 (스위치 켜짐 + 키 있음 + 하루 한도 안)
+    static var activeAIEngine: Engine? {
         let s = AppSettings.shared
-        let engine = s.translateEngine
-        if engine == .apple {
-            return try await AppleTranslator.photo.translate(text)
-        }
-        let src = source?.englishName ?? "the source language (detect it automatically)"
-        let system = """
-        You translate text found in photos (menus, signs, notices, documents). \
-        Translate the user's text from \(src) into \(target.englishName). Keep line breaks, prices and numbers. \
-        Output only the translation, with no notes or explanations.
-        """
-        return try await AIClient.complete(engine: engine, model: s.translateModel(for: engine), system: system,
-                                           turns: [AITurn(role: "user", text: text, images: [])],
-                                           maxTokens: 2048).trimmed
+        guard s.aiRefine, s.refineEngine != .apple,
+              KeychainStore.hasKey(s.refineEngine),
+              AIUsage.allowed(dailyLimit: s.aiDailyLimit) else { return nil }
+        return s.refineEngine
     }
 
-    static func translate(_ text: String, from: Lang, to: Lang, forward: Bool, detectSource: Bool = false) async throws -> String {
-        if from.id == to.id { return text }
+    /// 애플 내장 번역 (무료·오프라인)
+    static func appleTranslate(_ text: String, forward: Bool) async throws -> String {
+        let t = forward ? AppleTranslator.forward : AppleTranslator.reverse
+        return try await t.translate(text)
+    }
+
+    /// AI 번역 (앞 문장들을 참고로 함께 보냄)
+    static func aiTranslate(_ text: String, from: Lang?, to: Lang, context: [String], engine: Engine) async throws -> String {
         let s = AppSettings.shared
-        let engine = s.translateEngine
-
-        if engine == .apple {
-            let t = forward ? AppleTranslator.forward : AppleTranslator.reverse
-            return try await t.translate(text)
-        }
-
-        let source = detectSource ? "the source language (detect it automatically)" : from.englishName
-        let system = """
-        You are a professional simultaneous interpreter. Translate the user's message from \(source) into \(to.englishName). \
-        Keep the speaker's tone natural and conversational. \
-        Output only the translation, with no quotes, notes, romanization or explanations.
+        let source = from?.englishName ?? "the source language (detect it automatically)"
+        var system = """
+        You are a professional simultaneous interpreter for live broadcasts and conversations. \
+        Translate the user's message from \(source) into \(to.englishName). \
+        Keep the speaker's tone natural, keep names and numbers accurate. \
+        Output only the translation of the user's message, with no quotes, notes, romanization or explanations.
         """
+        if !context.isEmpty {
+            system += "\n\nPrevious sentences, for context only (do NOT translate or repeat them):\n"
+            system += context.map { "- " + $0 }.joined(separator: "\n")
+        }
         let result = try await AIClient.complete(
             engine: engine,
             model: s.translateModel(for: engine),
             system: system,
             turns: [AITurn(role: "user", text: text, images: [])],
             maxTokens: 1024
-        )
-        return result.trimmed
+        ).trimmed
+        AIUsage.record(chars: text.count)
+        return result
+    }
+
+    /// task 가 seconds 안에 끝나면 결과, 아니면 nil (task 는 계속 진행됨)
+    static func result(of task: Task<String, Error>, within seconds: Double) async -> String? {
+        await withCheckedContinuation { cont in
+            let gate = ResumeGate()
+            Task {
+                let v = try? await task.value
+                if gate.claim() { cont.resume(returning: v) }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if gate.claim() { cont.resume(returning: nil) }
+            }
+        }
+    }
+
+    /// 사진 번역: 원문 언어(nil 이면 자동 감지) → 고른 언어
+    static func translatePhoto(_ text: String, source: Lang?, target: Lang) async throws -> String {
+        if let source, source.id == target.id { return text }
+        if let engine = activeAIEngine {
+            do {
+                return try await aiTranslate(text, from: source, to: target, context: [], engine: engine)
+            } catch {
+                // AI 실패 시 애플 번역으로
+            }
+        }
+        return try await AppleTranslator.photo.translate(text)
+    }
+
+    /// 간단 번역 (AI 가능하면 AI, 아니면 애플)
+    static func translate(_ text: String, from: Lang, to: Lang, forward: Bool, detectSource: Bool = false) async throws -> String {
+        if from.id == to.id { return text }
+        if let engine = activeAIEngine {
+            if let r = try? await aiTranslate(text, from: detectSource ? nil : from, to: to, context: [], engine: engine) {
+                return r
+            }
+        }
+        return try await appleTranslate(text, forward: forward)
     }
 }

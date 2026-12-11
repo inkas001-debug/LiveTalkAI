@@ -12,6 +12,11 @@ final class AppSettings: ObservableObject {
     @Published var translateEngine: Engine { didSet { d.set(translateEngine.rawValue, forKey: "translateEngine") } }
     @Published var chatEngine: Engine { didSet { d.set(chatEngine.rawValue, forKey: "chatEngine") } }
     @Published var chatApp: ChatApp { didSet { d.set(chatApp.rawValue, forKey: "chatApp") } }
+    /// AI로 최종 번역 다듬기 (유료 API 키 필요)
+    @Published var aiRefine: Bool { didSet { d.set(aiRefine, forKey: "aiRefine") } }
+    @Published var refineEngine: Engine { didSet { d.set(refineEngine.rawValue, forKey: "refineEngine") } }
+    /// 하루 AI 번역 한도 (글자 수, 0 = 제한 없음)
+    @Published var aiDailyLimit: Int { didSet { d.set(aiDailyLimit, forKey: "aiDailyLimit") } }
     @Published var micMode: MicMode { didSet { d.set(micMode.rawValue, forKey: "micMode") } }
 
     @Published var speakTranslation: Bool { didSet { d.set(speakTranslation, forKey: "speakTranslation") } }
@@ -67,6 +72,12 @@ final class AppSettings: ObservableObject {
         translateEngine = Engine(rawValue: d.string(forKey: "translateEngine") ?? "") ?? .apple
         chatEngine = chat
         chatApp = ChatApp(rawValue: d.string(forKey: "chatApp") ?? "") ?? .claude
+        // 예전 '번역 엔진' 설정에서 옮겨 옴
+        let oldEngine = Engine(rawValue: d.string(forKey: "translateEngine") ?? "") ?? .apple
+        aiRefine = (d.object(forKey: "aiRefine") as? Bool) ?? (oldEngine != .apple)
+        let savedRefine = Engine(rawValue: d.string(forKey: "refineEngine") ?? "")
+        refineEngine = savedRefine ?? (oldEngine != .apple ? oldEngine : .gemini)
+        aiDailyLimit = d.integer(forKey: "aiDailyLimit")
         micMode = MicMode(rawValue: d.string(forKey: "micMode") ?? "") ?? .auto
         speakTranslation = d.bool(forKey: "speakTranslation")
         speakMine = d.bool(forKey: "speakMine")
