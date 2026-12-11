@@ -215,7 +215,7 @@ final class InterpreterViewModel: ObservableObject {
                 if let r = try? await translator.translate(t), gen == segmentGen, !partial.isEmpty {
                     partialTranslation = r
                 }
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                try? await Task.sleep(nanoseconds: 250_000_000)
             }
             partialInFlight = false
         }
@@ -457,10 +457,10 @@ struct InterpreterView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     // 아래쪽은 떠 있는 버튼에 가리지 않도록 여백
-                    Color.clear.frame(height: original ? 10 : 110).id("end")
+                    Color.clear.frame(height: original ? 8 : 64).id("end")
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, 10)
+                .padding(.horizontal, 18)
+                .padding(.top, 6)
             }
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .mask(
@@ -524,9 +524,9 @@ struct InterpreterView: View {
                     vm.updateHint()
                 } label: {
                     Image(systemName: settings.speakTranslation ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.title3)
+                        .font(.system(size: 15))
                         .foregroundStyle(Color.primary)
-                        .frame(width: 58, height: 58)
+                        .frame(width: 38, height: 38)
                         .background(Circle().fill(Color(.systemBackground)))
                         .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
                 }
@@ -537,11 +537,11 @@ struct InterpreterView: View {
                     vm.toggleRunning()
                 } label: {
                     Image(systemName: vm.isRunning ? "pause.fill" : "mic.fill")
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(Color.white)
-                        .frame(width: 82, height: 82)
+                        .frame(width: 52, height: 52)
                         .background(Circle().fill(Color(red: 0.55, green: 0.33, blue: 0.93)))
-                        .shadow(color: Color.purple.opacity(0.35), radius: 10, y: 4)
+                        .shadow(color: Color.purple.opacity(0.3), radius: 6, y: 2)
                 }
 
                 Spacer()
@@ -559,16 +559,16 @@ struct InterpreterView: View {
                     .disabled(vm.lines.isEmpty)
                 } label: {
                     Image(systemName: "arrow.right")
-                        .font(.title3.weight(.medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Color.primary)
-                        .frame(width: 58, height: 58)
+                        .frame(width: 38, height: 38)
                         .background(Circle().fill(Color(.systemBackground)))
                         .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
                 }
             }
-            .padding(.horizontal, 32)
+            .padding(.horizontal, 44)
         }
-        .padding(.bottom, 18)
+        .padding(.bottom, 6)
     }
 
     private func notice(_ text: String, color: Color) -> some View {

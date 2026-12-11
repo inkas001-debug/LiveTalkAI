@@ -131,7 +131,7 @@ final class AnalyzerStreamer: Transcribing {
         let locale = try await Self.resolveLocale(localeID)
         let transcriber = SpeechTranscriber(locale: locale,
                                             transcriptionOptions: [],
-                                            reportingOptions: [.volatileResults],
+                                            reportingOptions: [.volatileResults, .fastResults],
                                             attributeOptions: [])
         // 처음 쓰는 언어면 음성 모델을 내려받음 (한 번만)
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
