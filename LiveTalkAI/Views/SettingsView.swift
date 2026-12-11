@@ -43,6 +43,7 @@ struct SettingsView: View {
             Picker("번역 엔진", selection: $settings.translateEngine) {
                 ForEach(Engine.allCases) { e in Text(e.title).tag(e) }
             }
+            Toggle("말하는 중 실시간 번역 미리보기 (무료)", isOn: $settings.livePartial)
             Picker("마이크", selection: $settings.micMode) {
                 ForEach(MicMode.allCases) { m in Text(m.title).tag(m) }
             }
@@ -63,7 +64,7 @@ struct SettingsView: View {
         } header: {
             Text("동시통역")
         } footer: {
-            Text("스피커로 크게 읽을 때는 '읽어 주는 동안 듣기 멈춤'을 켜면 번역 음성이 다시 마이크로 들어가는 것을 막을 수 있습니다. 이어폰을 쓰면 꺼 두세요.")
+            Text("실시간 미리보기는 항상 애플 내장 번역(기기 내, 무료)으로 보여 주고, 문장이 끝나면 선택한 번역 엔진의 결과로 바뀝니다. 스피커로 크게 읽을 때는 '읽어 주는 동안 듣기 멈춤'을 켜면 번역 음성이 다시 마이크로 들어가는 것을 막을 수 있습니다. 이어폰을 쓰면 꺼 두세요.")
         }
     }
 

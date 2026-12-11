@@ -21,6 +21,7 @@ final class AppSettings: ObservableObject {
     @Published var onDeviceSpeech: Bool { didSet { d.set(onDeviceSpeech, forKey: "onDeviceSpeech") } }
     @Published var pauseWhileSpeaking: Bool { didSet { d.set(pauseWhileSpeaking, forKey: "pauseWhileSpeaking") } }
     @Published var silenceSeconds: Double { didSet { d.set(silenceSeconds, forKey: "silenceSeconds") } }
+    @Published var livePartial: Bool { didSet { d.set(livePartial, forKey: "livePartial") } }
 
     @Published var speakChatReply: Bool { didSet { d.set(speakChatReply, forKey: "speakChatReply") } }
     @Published var autoSendVoice: Bool { didSet { d.set(autoSendVoice, forKey: "autoSendVoice") } }
@@ -43,7 +44,8 @@ final class AppSettings: ObservableObject {
             "speechRate": AVSpeechUtteranceDefaultSpeechRate,
             "onDeviceSpeech": false,
             "pauseWhileSpeaking": false,
-            "silenceSeconds": 1.2,
+            "silenceSeconds": 0.9,
+            "livePartial": true,
             "speakChatReply": true,
             "autoSendVoice": true,
             "chatSystemPrompt": AppSettings.defaultSystemPrompt,
@@ -64,6 +66,7 @@ final class AppSettings: ObservableObject {
         onDeviceSpeech = d.bool(forKey: "onDeviceSpeech")
         pauseWhileSpeaking = d.bool(forKey: "pauseWhileSpeaking")
         silenceSeconds = d.double(forKey: "silenceSeconds")
+        livePartial = d.bool(forKey: "livePartial")
         speakChatReply = d.bool(forKey: "speakChatReply")
         autoSendVoice = d.bool(forKey: "autoSendVoice")
         chatSystemPrompt = d.string(forKey: "chatSystemPrompt") ?? AppSettings.defaultSystemPrompt

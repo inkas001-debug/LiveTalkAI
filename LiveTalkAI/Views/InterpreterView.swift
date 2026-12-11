@@ -21,6 +21,7 @@ final class InterpreterViewModel: ObservableObject {
 
     @Published var lines: [Line] = []
     @Published var partial = ""
+    @Published var partialTranslation = ""
     @Published var isRunning = false
     @Published var myTurn = false
     @Published var routeInfo = ""
@@ -32,9 +33,14 @@ final class InterpreterViewModel: ObservableObject {
     private let settings = AppSettings.shared
     private var routeObserver: NSObjectProtocol?
 
+    // 실시간 미리보기 번역 상태
+    private var segmentGen = 0
+    private var pendingPartial: String?
+    private var partialInFlight = false
+
     init() {
         streamer.onPartial = { [weak self] text in
-            MainActor.assumeIsolated { self?.partial = text }
+            MainActor.assumeIsolated { self?.handlePartial(text) }
         }
         streamer.onFinal = { [weak self] text in
             MainActor.assumeIsolated { self?.handleFinal(text) }
@@ -81,6 +87,9 @@ final class InterpreterViewModel: ObservableObject {
         streamer.stop()
         isRunning = false
         partial = ""
+        partialTranslation = ""
+        pendingPartial = nil
+        segmentGen += 1
         UIApplication.shared.isIdleTimerDisabled = false
         if let o = routeObserver {
             NotificationCenter.default.removeObserver(o)
@@ -105,6 +114,33 @@ final class InterpreterViewModel: ObservableObject {
     func clear() {
         lines.removeAll()
         partial = ""
+        partialTranslation = ""
+    }
+
+    // MARK: 말하는 중 실시간 번역 (애플 내장, 무료)
+
+    private func handlePartial(_ text: String) {
+        partial = text
+        guard !text.isEmpty else {
+            pendingPartial = nil
+            return
+        }
+        guard settings.livePartial, settings.theirLangID != settings.myLangID else { return }
+        pendingPartial = text
+        guard !partialInFlight else { return }
+        partialInFlight = true
+        Task {
+            while let t = pendingPartial {
+                pendingPartial = nil
+                let gen = segmentGen
+                let translator = myTurn ? AppleTranslator.reverse : AppleTranslator.forward
+                if let r = try? await translator.translate(t), gen == segmentGen, !partial.isEmpty {
+                    partialTranslation = r
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            partialInFlight = false
+        }
     }
 
     // 이어폰 연결/해제 시 다시 설정
@@ -138,11 +174,15 @@ final class InterpreterViewModel: ObservableObject {
     }
 
     private func handleFinal(_ text: String) {
+        let preview = partialTranslation
+        segmentGen += 1
+        pendingPartial = nil
         partial = ""
+        partialTranslation = ""
         let mine = myTurn
         let from = mine ? settings.myLang : settings.theirLang
         let to = mine ? settings.theirLang : settings.myLang
-        let line = Line(original: text, translated: "번역 중…", mine: mine)
+        let line = Line(original: text, translated: preview.isEmpty ? "번역 중…" : preview + " …", mine: mine)
         lines.append(line)
         let id = line.id
         Task {
@@ -289,9 +329,24 @@ struct InterpreterView: View {
                         LineCard(line: line)
                     }
                     if !vm.partial.isEmpty {
-                        Text(vm.partial)
-                            .italic()
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(vm.partial)
+                                .font(.footnote)
+                                .italic()
+                                .foregroundStyle(.secondary)
+                            if !vm.partialTranslation.isEmpty {
+                                Text(vm.partialTranslation)
+                                    .font(.title3)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(Color.blue)
+                            }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14)
+                                .strokeBorder(Color.blue.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5]))
+                        )
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -301,6 +356,9 @@ struct InterpreterView: View {
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .onChange(of: vm.partial) {
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            .onChange(of: vm.partialTranslation) {
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
         }
