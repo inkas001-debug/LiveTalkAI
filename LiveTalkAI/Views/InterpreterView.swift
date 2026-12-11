@@ -30,7 +30,10 @@ final class InterpreterViewModel: ObservableObject {
     @Published var photoBusy = false
     @Published var hint: String?
 
-    private let streamer = SpeechStreamer()
+    private let legacyStreamer = SpeechStreamer()
+    private var modernStreamer: Transcribing?
+    /// 지금 쓰는 음성인식 엔진
+    private var streamer: Transcribing
     private let settings = AppSettings.shared
     private var routeObserver: NSObjectProtocol?
 
@@ -42,6 +45,15 @@ final class InterpreterViewModel: ObservableObject {
     private var pendingLines: [UUID] = []
 
     init() {
+        streamer = legacyStreamer
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { modernStreamer = AnalyzerStreamer() }
+        #endif
+        wire(legacyStreamer)
+        if let m = modernStreamer { wire(m) }
+    }
+
+    private func wire(_ streamer: Transcribing) {
         streamer.onPartial = { [weak self] text in
             MainActor.assumeIsolated { self?.handlePartial(text) }
         }
@@ -77,10 +89,8 @@ final class InterpreterViewModel: ObservableObject {
         }
         do {
             routeInfo = try AudioRouteManager.configure(micMode: settings.micMode)
-            streamer.silenceInterval = settings.silenceSeconds
             myTurn = false
-            streamer.tag = 0
-            try streamer.start(localeID: sourceLang.speechLocale, onDevice: settings.onDeviceSpeech)
+            try await startRecognizer()
             Speaker.shared.pauseTarget = streamer
             isRunning = true
             updateHint()
@@ -90,6 +100,27 @@ final class InterpreterViewModel: ObservableObject {
             errorMessage = error.localizedDescription
             streamer.stop()
         }
+    }
+
+    /// 새 엔진(iOS 26)을 먼저 쓰고, 안 되면 기존 엔진으로
+    private func startRecognizer() async throws {
+        if settings.useNewRecognizer, let modern = modernStreamer {
+            streamer = modern
+            streamer.tag = 0
+            hint = "음성인식 준비 중… (처음에는 언어 모델을 내려받아 조금 걸립니다)"
+            do {
+                try await modern.start(localeID: sourceLang.speechLocale, onDevice: true)
+                hint = nil
+                return
+            } catch {
+                modern.stop()
+                hint = "새 음성인식을 쓸 수 없어 기존 방식으로 듣습니다: \(error.localizedDescription)"
+            }
+        }
+        streamer = legacyStreamer
+        streamer.tag = 0
+        streamer.silenceInterval = settings.silenceSeconds
+        try await legacyStreamer.start(localeID: sourceLang.speechLocale, onDevice: settings.onDeviceSpeech)
     }
 
     func stop() {
@@ -121,20 +152,26 @@ final class InterpreterViewModel: ObservableObject {
         myTurn = value
         streamer.tag = value ? 1 : 0
         guard isRunning else { return }
-        do {
-            try streamer.switchLanguage(localeID: sourceLang.speechLocale)
-        } catch {
-            errorMessage = error.localizedDescription
+        let locale = sourceLang.speechLocale
+        Task {
+            do {
+                try await streamer.switchLanguage(localeID: locale)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
     /// 듣는 언어가 바뀌면 음성인식 언어도 바꿈
     func languageChanged() {
         guard isRunning else { return }
-        do {
-            try streamer.switchLanguage(localeID: sourceLang.speechLocale)
-        } catch {
-            errorMessage = error.localizedDescription
+        let locale = sourceLang.speechLocale
+        Task {
+            do {
+                try await streamer.switchLanguage(localeID: locale)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -208,10 +245,18 @@ final class InterpreterViewModel: ObservableObject {
         streamer.stop()
         do {
             routeInfo = try AudioRouteManager.configure(micMode: settings.micMode)
-            try streamer.start(localeID: sourceLang.speechLocale, onDevice: settings.onDeviceSpeech)
         } catch {
             errorMessage = error.localizedDescription
             stop()
+            return
+        }
+        Task {
+            do {
+                try await startRecognizer()
+            } catch {
+                errorMessage = error.localizedDescription
+                stop()
+            }
         }
     }
 

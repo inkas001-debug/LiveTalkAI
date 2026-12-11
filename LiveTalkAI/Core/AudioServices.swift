@@ -388,7 +388,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private let synth = AVSpeechSynthesizer()
     private var restoreRoute = false
     /// 말하는 동안 일시정지할 음성인식 (설정에서 켠 경우)
-    weak var pauseTarget: SpeechStreamer?
+    weak var pauseTarget: Transcribing?
 
     override init() {
         super.init()

@@ -42,6 +42,7 @@ struct SettingsView: View {
             Picker("번역 엔진", selection: $settings.translateEngine) {
                 ForEach(Engine.allCases) { e in Text(e.title).tag(e) }
             }
+            Toggle("새 음성인식 엔진 (iOS 26, 빠른 말·뉴스에 강함)", isOn: $settings.useNewRecognizer)
             Toggle("말하는 중 실시간 번역 미리보기 (무료)", isOn: $settings.livePartial)
             Picker("마이크", selection: $settings.micMode) {
                 ForEach(MicMode.allCases) { m in Text(m.title).tag(m) }

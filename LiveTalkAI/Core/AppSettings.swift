@@ -22,6 +22,7 @@ final class AppSettings: ObservableObject {
     @Published var pauseWhileSpeaking: Bool { didSet { d.set(pauseWhileSpeaking, forKey: "pauseWhileSpeaking") } }
     @Published var silenceSeconds: Double { didSet { d.set(silenceSeconds, forKey: "silenceSeconds") } }
     @Published var livePartial: Bool { didSet { d.set(livePartial, forKey: "livePartial") } }
+    @Published var useNewRecognizer: Bool { didSet { d.set(useNewRecognizer, forKey: "useNewRecognizer") } }
 
     @Published var speakChatReply: Bool { didSet { d.set(speakChatReply, forKey: "speakChatReply") } }
     @Published var autoSendVoice: Bool { didSet { d.set(autoSendVoice, forKey: "autoSendVoice") } }
@@ -46,6 +47,7 @@ final class AppSettings: ObservableObject {
             "pauseWhileSpeaking": false,
             "silenceSeconds": 0.9,
             "livePartial": true,
+            "useNewRecognizer": true,
             "speakChatReply": true,
             "autoSendVoice": true,
             "chatSystemPrompt": AppSettings.defaultSystemPrompt,
@@ -67,6 +69,7 @@ final class AppSettings: ObservableObject {
         pauseWhileSpeaking = d.bool(forKey: "pauseWhileSpeaking")
         silenceSeconds = d.double(forKey: "silenceSeconds")
         livePartial = d.bool(forKey: "livePartial")
+        useNewRecognizer = d.bool(forKey: "useNewRecognizer")
         speakChatReply = d.bool(forKey: "speakChatReply")
         autoSendVoice = d.bool(forKey: "autoSendVoice")
         chatSystemPrompt = d.string(forKey: "chatSystemPrompt") ?? AppSettings.defaultSystemPrompt
