@@ -14,6 +14,7 @@ enum AppleTranslatorError: LocalizedError {
 final class AppleTranslator: ObservableObject {
     static let forward = AppleTranslator()   // 상대 언어 → 내 언어
     static let reverse = AppleTranslator()   // 내 언어 → 상대 언어
+    static let photo = AppleTranslator()     // 사진 번역 (원문 자동 감지 가능)
 
     @Published var configuration: TranslationSession.Configuration?
 
@@ -33,6 +34,16 @@ final class AppleTranslator: ObservableObject {
         if let c = configuration, c.source == src, c.target == tgt { return }
         lock.withLock { ready = (source != target) }
         configuration = (source == target) ? nil : TranslationSession.Configuration(source: src, target: tgt)
+    }
+
+    /// 사진 번역용: source 가 nil 이면 원문 언어 자동 감지
+    func setPhotoLanguages(source: String?, target: String) {
+        let src = source.map { Locale.Language(identifier: $0) }
+        let tgt = Locale.Language(identifier: target)
+        if let c = configuration, c.source == src, c.target == tgt { return }
+        let same = (source == target)
+        lock.withLock { ready = !same }
+        configuration = same ? nil : TranslationSession.Configuration(source: src, target: tgt)
     }
 
     func translate(_ text: String) async throws -> String {
@@ -73,6 +84,25 @@ final class AppleTranslator: ObservableObject {
 // MARK: - 번역 진입점 (애플 또는 AI)
 
 enum TranslationService {
+    /// 사진 번역: 원문 언어(nil 이면 자동 감지) → 고른 언어
+    static func translatePhoto(_ text: String, source: Lang?, target: Lang) async throws -> String {
+        if let source, source.id == target.id { return text }
+        let s = AppSettings.shared
+        let engine = s.translateEngine
+        if engine == .apple {
+            return try await AppleTranslator.photo.translate(text)
+        }
+        let src = source?.englishName ?? "the source language (detect it automatically)"
+        let system = """
+        You translate text found in photos (menus, signs, notices, documents). \
+        Translate the user's text from \(src) into \(target.englishName). Keep line breaks, prices and numbers. \
+        Output only the translation, with no notes or explanations.
+        """
+        return try await AIClient.complete(engine: engine, model: s.translateModel(for: engine), system: system,
+                                           turns: [AITurn(role: "user", text: text, images: [])],
+                                           maxTokens: 2048).trimmed
+    }
+
     static func translate(_ text: String, from: Lang, to: Lang, forward: Bool, detectSource: Bool = false) async throws -> String {
         if from.id == to.id { return text }
         let s = AppSettings.shared

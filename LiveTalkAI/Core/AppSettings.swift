@@ -23,6 +23,9 @@ final class AppSettings: ObservableObject {
     @Published var silenceSeconds: Double { didSet { d.set(silenceSeconds, forKey: "silenceSeconds") } }
     @Published var livePartial: Bool { didSet { d.set(livePartial, forKey: "livePartial") } }
     @Published var useNewRecognizer: Bool { didSet { d.set(useNewRecognizer, forKey: "useNewRecognizer") } }
+    /// 사진 번역 언어 ("auto" 는 자동 감지)
+    @Published var photoSourceLangID: String { didSet { d.set(photoSourceLangID, forKey: "photoSourceLang"); syncPhotoTranslator() } }
+    @Published var photoTargetLangID: String { didSet { d.set(photoTargetLangID, forKey: "photoTargetLang"); syncPhotoTranslator() } }
 
     @Published var speakChatReply: Bool { didSet { d.set(speakChatReply, forKey: "speakChatReply") } }
     @Published var autoSendVoice: Bool { didSet { d.set(autoSendVoice, forKey: "autoSendVoice") } }
@@ -48,6 +51,8 @@ final class AppSettings: ObservableObject {
             "silenceSeconds": 0.9,
             "livePartial": true,
             "useNewRecognizer": true,
+            "photoSourceLang": "auto",
+            "photoTargetLang": "ko",
             "speakChatReply": true,
             "autoSendVoice": true,
             "chatSystemPrompt": AppSettings.defaultSystemPrompt,
@@ -70,6 +75,8 @@ final class AppSettings: ObservableObject {
         silenceSeconds = d.double(forKey: "silenceSeconds")
         livePartial = d.bool(forKey: "livePartial")
         useNewRecognizer = d.bool(forKey: "useNewRecognizer")
+        photoSourceLangID = d.string(forKey: "photoSourceLang") ?? "auto"
+        photoTargetLangID = d.string(forKey: "photoTargetLang") ?? "ko"
         speakChatReply = d.bool(forKey: "speakChatReply")
         autoSendVoice = d.bool(forKey: "autoSendVoice")
         chatSystemPrompt = d.string(forKey: "chatSystemPrompt") ?? AppSettings.defaultSystemPrompt
@@ -87,6 +94,14 @@ final class AppSettings: ObservableObject {
     func syncAppleTranslators() {
         AppleTranslator.forward.setLanguages(source: theirLang.translationCode, target: myLang.translationCode)
         AppleTranslator.reverse.setLanguages(source: myLang.translationCode, target: theirLang.translationCode)
+    }
+
+    var photoSourceLang: Lang? { photoSourceLangID == "auto" ? nil : Lang.find(photoSourceLangID) }
+    var photoTargetLang: Lang { Lang.find(photoTargetLangID) }
+
+    func syncPhotoTranslator() {
+        AppleTranslator.photo.setPhotoLanguages(source: photoSourceLang?.translationCode,
+                                                target: photoTargetLang.translationCode)
     }
 
     // MARK: 모델 이름

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Translation
 
 /// 사진 번역: 촬영 / 앨범 / 파일 → 글자 인식 → 내 언어로 번역
 @MainActor
@@ -30,20 +31,33 @@ final class PhotoTranslateViewModel: ObservableObject {
                 update(id) { $0.status = "사진에서 글자를 찾지 못했습니다." }
                 return
             }
+            update(id) { $0.original = text }
+            await translate(id, text: text)
+        }
+    }
+
+    private func translate(_ id: UUID, text: String) async {
+        let s = AppSettings.shared
+        update(id) {
+            $0.translated = ""
+            $0.status = "\(s.photoTargetLang.name)로 번역 중…"
+        }
+        do {
+            let r = try await TranslationService.translatePhoto(text, source: s.photoSourceLang, target: s.photoTargetLang)
             update(id) {
-                $0.original = text
-                $0.status = "번역 중…"
+                $0.translated = r
+                $0.status = ""
             }
-            do {
-                let r = try await TranslationService.translate(text, from: s.theirLang, to: s.myLang,
-                                                               forward: true, detectSource: true)
-                update(id) {
-                    $0.translated = r
-                    $0.status = ""
-                }
-            } catch {
-                update(id) { $0.status = "⚠️ " + error.localizedDescription }
-            }
+        } catch {
+            update(id) { $0.status = "⚠️ " + error.localizedDescription }
+        }
+    }
+
+    /// 언어를 바꾸면 이미 넣은 사진도 다시 번역
+    func retranslateAll() {
+        for item in items where !item.original.isEmpty {
+            let id = item.id, text = item.original
+            Task { await translate(id, text: text) }
         }
     }
 
@@ -55,6 +69,7 @@ final class PhotoTranslateViewModel: ObservableObject {
 struct PhotoTranslateView: View {
     @EnvironmentObject var settings: AppSettings
     @StateObject private var vm = PhotoTranslateViewModel()
+    @ObservedObject private var photoTranslator = AppleTranslator.photo
 
     var body: some View {
         ScrollView {
@@ -69,9 +84,7 @@ struct PhotoTranslateView: View {
                     .padding(.vertical, 16)
                     .background(RoundedRectangle(cornerRadius: 16).fill(Color.orange.gradient))
                 }
-                Text("\(settings.theirLang.name) 등 사진 속 글자 → \(settings.myLang.name)")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                languageBar
 
                 if vm.items.isEmpty {
                     VStack(spacing: 8) {
@@ -117,5 +130,53 @@ struct PhotoTranslateView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("사진 번역")
         .navigationBarTitleDisplayMode(.inline)
+        .translationTask(photoTranslator.configuration) { session in
+            await AppleTranslator.photo.run(session: session)
+        }
+        .onAppear { settings.syncPhotoTranslator() }
+        // 번역 세션이 새 언어로 바뀔 시간을 조금 준 뒤 다시 번역
+        .onChange(of: settings.photoSourceLangID) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { vm.retranslateAll() }
+        }
+        .onChange(of: settings.photoTargetLangID) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { vm.retranslateAll() }
+        }
+    }
+
+    // 원문 언어(자동 감지) → 번역할 언어
+    private var languageBar: some View {
+        HStack(spacing: 10) {
+            Menu {
+                Picker("사진 속 언어", selection: $settings.photoSourceLangID) {
+                    Text("자동 감지").tag("auto")
+                    ForEach(Lang.all) { l in Text(l.name).tag(l.id) }
+                }
+            } label: {
+                langChip(title: "사진 속 언어", value: settings.photoSourceLang?.name ?? "자동 감지")
+            }
+            Image(systemName: "arrow.right")
+                .foregroundStyle(Color.orange)
+            Menu {
+                Picker("번역할 언어", selection: $settings.photoTargetLangID) {
+                    ForEach(Lang.all) { l in Text(l.name).tag(l.id) }
+                }
+            } label: {
+                langChip(title: "번역할 언어", value: settings.photoTargetLang.name)
+            }
+        }
+    }
+
+    private func langChip(title: String, value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                Text(value).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemGroupedBackground)))
     }
 }
