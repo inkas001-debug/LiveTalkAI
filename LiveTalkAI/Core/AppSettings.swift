@@ -1,0 +1,115 @@
+import Foundation
+import AVFoundation
+
+/// 앱 설정 (UserDefaults에 저장). API 키는 KeychainStore에 따로 저장.
+final class AppSettings: ObservableObject {
+    static let shared = AppSettings()
+    private let d = UserDefaults.standard
+
+    @Published var theirLangID: String { didSet { d.set(theirLangID, forKey: "theirLang"); syncAppleTranslators() } }
+    @Published var myLangID: String { didSet { d.set(myLangID, forKey: "myLang"); syncAppleTranslators() } }
+
+    @Published var translateEngine: Engine { didSet { d.set(translateEngine.rawValue, forKey: "translateEngine") } }
+    @Published var chatEngine: Engine { didSet { d.set(chatEngine.rawValue, forKey: "chatEngine") } }
+    @Published var micMode: MicMode { didSet { d.set(micMode.rawValue, forKey: "micMode") } }
+
+    @Published var speakTranslation: Bool { didSet { d.set(speakTranslation, forKey: "speakTranslation") } }
+    @Published var speakMine: Bool { didSet { d.set(speakMine, forKey: "speakMine") } }
+    @Published var mineToSpeaker: Bool { didSet { d.set(mineToSpeaker, forKey: "mineToSpeaker") } }
+    @Published var showCardForMine: Bool { didSet { d.set(showCardForMine, forKey: "showCardForMine") } }
+    @Published var speechRate: Float { didSet { d.set(speechRate, forKey: "speechRate") } }
+    @Published var onDeviceSpeech: Bool { didSet { d.set(onDeviceSpeech, forKey: "onDeviceSpeech") } }
+    @Published var pauseWhileSpeaking: Bool { didSet { d.set(pauseWhileSpeaking, forKey: "pauseWhileSpeaking") } }
+    @Published var silenceSeconds: Double { didSet { d.set(silenceSeconds, forKey: "silenceSeconds") } }
+
+    @Published var speakChatReply: Bool { didSet { d.set(speakChatReply, forKey: "speakChatReply") } }
+    @Published var autoSendVoice: Bool { didSet { d.set(autoSendVoice, forKey: "autoSendVoice") } }
+    @Published var chatSystemPrompt: String { didSet { d.set(chatSystemPrompt, forKey: "chatSystemPrompt") } }
+
+    static let defaultSystemPrompt = "당신은 여행과 일상 대화를 돕는 친절한 AI 비서입니다. 특별한 요청이 없으면 한국어로 짧고 분명하게 답하세요. 사진이 있으면 사진 내용을 먼저 설명하세요."
+
+    private init() {
+        let d = UserDefaults.standard
+        d.register(defaults: [
+            "theirLang": "en",
+            "myLang": "ko",
+            "translateEngine": Engine.apple.rawValue,
+            "chatEngine": Engine.gemini.rawValue,
+            "micMode": MicMode.auto.rawValue,
+            "speakTranslation": true,
+            "speakMine": true,
+            "mineToSpeaker": true,
+            "showCardForMine": true,
+            "speechRate": AVSpeechUtteranceDefaultSpeechRate,
+            "onDeviceSpeech": false,
+            "pauseWhileSpeaking": false,
+            "silenceSeconds": 1.2,
+            "speakChatReply": true,
+            "autoSendVoice": true,
+            "chatSystemPrompt": AppSettings.defaultSystemPrompt,
+        ])
+        var chat = Engine(rawValue: d.string(forKey: "chatEngine") ?? "") ?? .gemini
+        if chat == .apple { chat = .gemini }
+
+        theirLangID = d.string(forKey: "theirLang") ?? "en"
+        myLangID = d.string(forKey: "myLang") ?? "ko"
+        translateEngine = Engine(rawValue: d.string(forKey: "translateEngine") ?? "") ?? .apple
+        chatEngine = chat
+        micMode = MicMode(rawValue: d.string(forKey: "micMode") ?? "") ?? .auto
+        speakTranslation = d.bool(forKey: "speakTranslation")
+        speakMine = d.bool(forKey: "speakMine")
+        mineToSpeaker = d.bool(forKey: "mineToSpeaker")
+        showCardForMine = d.bool(forKey: "showCardForMine")
+        speechRate = d.float(forKey: "speechRate")
+        onDeviceSpeech = d.bool(forKey: "onDeviceSpeech")
+        pauseWhileSpeaking = d.bool(forKey: "pauseWhileSpeaking")
+        silenceSeconds = d.double(forKey: "silenceSeconds")
+        speakChatReply = d.bool(forKey: "speakChatReply")
+        autoSendVoice = d.bool(forKey: "autoSendVoice")
+        chatSystemPrompt = d.string(forKey: "chatSystemPrompt") ?? AppSettings.defaultSystemPrompt
+    }
+
+    var theirLang: Lang { Lang.find(theirLangID) }
+    var myLang: Lang { Lang.find(myLangID) }
+
+    func swapLanguages() {
+        let t = theirLangID
+        theirLangID = myLangID
+        myLangID = t
+    }
+
+    func syncAppleTranslators() {
+        AppleTranslator.forward.setLanguages(source: theirLang.translationCode, target: myLang.translationCode)
+        AppleTranslator.reverse.setLanguages(source: myLang.translationCode, target: theirLang.translationCode)
+    }
+
+    // MARK: 모델 이름
+
+    func chatModel(for e: Engine) -> String {
+        let v = d.string(forKey: "model.chat.\(e.rawValue)")?.trimmed ?? ""
+        return v.isEmpty ? e.defaultChatModel : v
+    }
+
+    func setChatModel(_ v: String, for e: Engine) {
+        d.set(v, forKey: "model.chat.\(e.rawValue)")
+        objectWillChange.send()
+    }
+
+    func translateModel(for e: Engine) -> String {
+        let v = d.string(forKey: "model.translate.\(e.rawValue)")?.trimmed ?? ""
+        return v.isEmpty ? e.defaultTranslateModel : v
+    }
+
+    func setTranslateModel(_ v: String, for e: Engine) {
+        d.set(v, forKey: "model.translate.\(e.rawValue)")
+        objectWillChange.send()
+    }
+
+    func resetModels() {
+        for e in Engine.aiEngines {
+            d.removeObject(forKey: "model.chat.\(e.rawValue)")
+            d.removeObject(forKey: "model.translate.\(e.rawValue)")
+        }
+        objectWillChange.send()
+    }
+}
