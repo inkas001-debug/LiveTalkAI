@@ -86,6 +86,7 @@ final class InterpreterViewModel: ObservableObject {
     func stop() {
         streamer.stop()
         isRunning = false
+        myTurn = false
         partial = ""
         partialTranslation = ""
         pendingPartial = nil
@@ -97,13 +98,17 @@ final class InterpreterViewModel: ObservableObject {
         }
     }
 
+    /// '내가 말하기' : 통역 중에만 동작. 내 말 한 문장이 끝나면 자동으로 상대 말 듣기로 돌아감
     func toggleMyTurn() {
-        guard isRunning else {
-            myTurn.toggle()
-            return
-        }
-        streamer.flush()          // 지금까지 들은 말은 이전 방향으로 번역
-        myTurn.toggle()
+        guard isRunning else { return }
+        setMyTurn(!myTurn, flushFirst: true)
+    }
+
+    private func setMyTurn(_ value: Bool, flushFirst: Bool) {
+        guard myTurn != value else { return }
+        if flushFirst { streamer.flush() }   // 지금까지 들은 말은 이전 방향으로 번역
+        myTurn = value
+        guard isRunning else { return }
         do {
             try streamer.switchLanguage(localeID: sourceLang.speechLocale)
         } catch {
@@ -183,6 +188,10 @@ final class InterpreterViewModel: ObservableObject {
         let from = mine ? settings.myLang : settings.theirLang
         let to = mine ? settings.theirLang : settings.myLang
         let line = Line(original: text, translated: preview.isEmpty ? "번역 중…" : preview + " …", mine: mine)
+        if mine {
+            // 내 말 한 문장이 끝나면 다시 상대 말을 듣도록 자동 복귀
+            setMyTurn(false, flushFirst: false)
+        }
         lines.append(line)
         let id = line.id
         Task {
@@ -246,7 +255,8 @@ struct InterpreterView: View {
     @EnvironmentObject var settings: AppSettings
     @StateObject private var vm = InterpreterViewModel()
 
-    private let textSize: CGFloat = 22
+    private let currentSize: CGFloat = 19   // 지금 들리는 문장
+    private let pastSize: CGFloat = 14      // 지나간 문장
 
     /// 번역 영역 배경 (밝은 보라 / 다크모드는 어두운 보라)
     private let translationFill = Color(UIColor { trait in
@@ -322,36 +332,38 @@ struct InterpreterView: View {
         let live = original ? vm.partial : vm.partialTranslation
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
                     if vm.lines.isEmpty && vm.partial.isEmpty {
                         Text(original
                              ? "원문 자막\n'통역 시작'을 누르면 들리는 말이 여기에 나타납니다."
                              : "번역 자막\n번역이 여기에 나타납니다.")
-                            .font(.system(size: textSize))
+                            .font(.system(size: pastSize))
                             .foregroundStyle(Color(.systemGray3))
                             .padding(.top, 20)
                     }
                     ForEach(Array(vm.lines.enumerated()), id: \.element.id) { index, line in
+                        let isCurrent = index == vm.lines.count - 1 && live.isEmpty
                         Text(original ? line.original : line.translated)
-                            .font(.system(size: textSize))
-                            .lineSpacing(7)
-                            .foregroundStyle(color(for: line,
-                                                   isCurrent: index == vm.lines.count - 1 && live.isEmpty))
+                            .font(.system(size: isCurrent ? currentSize : pastSize,
+                                          weight: isCurrent ? .medium : .regular))
+                            .lineSpacing(isCurrent ? 4 : 2)
+                            .foregroundStyle(color(for: line, isCurrent: isCurrent))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
+                            .animation(.easeOut(duration: 0.2), value: isCurrent)
                     }
                     if !live.isEmpty {
                         Text(live)
-                            .font(.system(size: textSize))
-                            .lineSpacing(7)
+                            .font(.system(size: currentSize, weight: .medium))
+                            .lineSpacing(4)
                             .foregroundStyle(Color.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     // 아래쪽은 떠 있는 버튼에 가리지 않도록 여백
-                    Color.clear.frame(height: original ? 12 : 120).id("end")
+                    Color.clear.frame(height: original ? 8 : 96).id("end")
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 12)
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
             }
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onChange(of: vm.lines.count) { scrollToEnd(proxy) }
@@ -398,10 +410,13 @@ struct InterpreterView: View {
     private var controls: some View {
         HStack(spacing: 26) {
             AttachButton(onImages: { vm.translatePhotos($0) }) {
-                Image(systemName: vm.photoBusy ? "hourglass" : "camera.viewfinder")
-                    .font(.title3)
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(Color(.systemBackground)))
+                VStack(spacing: 2) {
+                    Image(systemName: vm.photoBusy ? "hourglass" : "camera.viewfinder")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color(.systemBackground)))
+                    Text("사진 번역").font(.system(size: 10))
+                }
             }
 
             Button {
@@ -409,7 +424,7 @@ struct InterpreterView: View {
             } label: {
                 Image(systemName: vm.isRunning ? "stop.fill" : "mic.fill")
                     .font(.title2)
-                    .frame(width: 64, height: 64)
+                    .frame(width: 60, height: 60)
                     .background(Circle().fill(vm.isRunning ? Color.red : Color.purple))
                     .foregroundStyle(Color.white)
                     .shadow(color: Color.purple.opacity(0.35), radius: 8, y: 3)
@@ -418,12 +433,17 @@ struct InterpreterView: View {
             Button {
                 vm.toggleMyTurn()
             } label: {
-                Image(systemName: "person.wave.2.fill")
-                    .font(.title3)
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(vm.myTurn ? Color.orange : Color(.systemBackground)))
-                    .foregroundStyle(vm.myTurn ? Color.white : Color.primary)
+                VStack(spacing: 2) {
+                    Image(systemName: "person.wave.2.fill")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(vm.myTurn ? Color.orange : Color(.systemBackground)))
+                        .foregroundStyle(vm.myTurn ? Color.white : Color.primary)
+                    Text(vm.myTurn ? "내 말 듣는 중" : "내가 말하기").font(.system(size: 10))
+                }
             }
+            .disabled(!vm.isRunning)
+            .opacity(vm.isRunning ? 1 : 0.4)
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 10)
