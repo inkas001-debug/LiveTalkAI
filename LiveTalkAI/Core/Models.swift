@@ -113,3 +113,30 @@ enum MicMode: String, CaseIterable, Identifiable {
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
+
+// MARK: - AI 대화에 쓸 외부 앱 (구독 앱, API 요금 없음)
+
+enum ChatApp: String, CaseIterable, Identifiable {
+    case claude, chatgpt, gemini, deepseek
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .claude: return "Claude"
+        case .chatgpt: return "ChatGPT"
+        case .gemini: return "Gemini"
+        case .deepseek: return "DeepSeek"
+        }
+    }
+
+    /// 앱이 있으면 앱으로 열리고, 없으면 웹으로 열리는 주소
+    var url: URL {
+        switch self {
+        case .claude: return URL(string: "https://claude.ai/new")!
+        case .chatgpt: return URL(string: "https://chatgpt.com/")!
+        case .gemini: return URL(string: "https://gemini.google.com/app")!
+        case .deepseek: return URL(string: "https://chat.deepseek.com/")!
+        }
+    }
+}

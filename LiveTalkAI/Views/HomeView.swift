@@ -1,14 +1,15 @@
 import SwiftUI
 import UIKit
+import SafariServices
 
 /// 메인 화면: 통역 / AI 대화 / 사진 번역 / 설정
 struct HomeView: View {
     @EnvironmentObject var settings: AppSettings
     @StateObject private var interpreter = InterpreterViewModel()
-    @StateObject private var chat = ChatViewModel()
+    @State private var webURL: ExternalAIBar.IdentifiableURL?
 
     enum Route: Hashable {
-        case interpreter, chat, photo, settings
+        case interpreter, photo, settings
     }
 
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
@@ -21,8 +22,7 @@ struct HomeView: View {
                     LazyVGrid(columns: columns, spacing: 14) {
                         card(.interpreter, title: "동시통역", icon: "waveform",
                              detail: "들리는 말을 실시간 자막과 번역으로", color: Color.purple)
-                        card(.chat, title: "AI 대화", icon: "bubble.left.and.bubble.right.fill",
-                             detail: "음성·사진으로 AI에게 질문", color: Color.blue)
+                        chatAppCard
                         card(.photo, title: "사진 번역", icon: "camera.viewfinder",
                              detail: "메뉴판·표지판을 찍어서 번역", color: Color.orange)
                         card(.settings, title: "설정", icon: "gearshape.fill",
@@ -36,13 +36,46 @@ struct HomeView: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .interpreter: InterpreterView(vm: interpreter)
-                case .chat: ChatView(vm: chat)
                 case .photo: PhotoTranslateView()
                 case .settings: SettingsView()
                 }
             }
         }
         .tint(Color.purple)
+        .sheet(item: $webURL) { item in
+            SafariView(url: item.url).ignoresSafeArea()
+        }
+    }
+
+    /// AI 대화: 설정에서 고른 앱(Claude/ChatGPT/Gemini/DeepSeek)을 바로 열기
+    private var chatAppCard: some View {
+        Button {
+            let url = settings.chatApp.url
+            UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
+                if !opened { webURL = ExternalAIBar.IdentifiableURL(url: url) }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.title2)
+                    .foregroundStyle(Color.white)
+                    .frame(width: 50, height: 50)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.blue.gradient))
+                Spacer(minLength: 0)
+                Text("AI 대화").font(.headline).foregroundStyle(Color.primary)
+                HStack(spacing: 3) {
+                    Text("\(settings.chatApp.title) 앱 열기")
+                    Image(systemName: "arrow.up.forward.app")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 160, alignment: .topLeading)
+            .padding(16)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground)))
+        }
+        .buttonStyle(.plain)
     }
 
     private var header: some View {
@@ -88,7 +121,7 @@ struct HomeView: View {
             Image(systemName: "globe")
             Text("\(settings.theirLang.name) → \(settings.myLang.name)")
             Spacer()
-            Text("번역: \(settings.translateEngine.shortTitle)  ·  대화: \(settings.chatEngine.shortTitle)")
+            Text("번역: \(settings.translateEngine.shortTitle)  ·  대화: \(settings.chatApp.title)")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)

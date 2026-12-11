@@ -71,22 +71,14 @@ struct SettingsView: View {
     // MARK: AI 대화
 
     private var chatSection: some View {
-        Section("AI 대화") {
-            Picker("AI 엔진", selection: $settings.chatEngine) {
-                ForEach(Engine.aiEngines) { e in Text(e.title).tag(e) }
+        Section {
+            Picker("AI 대화 앱", selection: $settings.chatApp) {
+                ForEach(ChatApp.allCases) { app in Text(app.title).tag(app) }
             }
-            Toggle("답변을 소리로 읽어 주기", isOn: $settings.speakChatReply)
-            Toggle("음성 입력이 끝나면 바로 보내기", isOn: $settings.autoSendVoice)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("AI 성격·지시문").font(.footnote).foregroundStyle(.secondary)
-                TextEditor(text: $settings.chatSystemPrompt)
-                    .frame(minHeight: 90)
-                Button("기본값으로") {
-                    settings.chatSystemPrompt = AppSettings.defaultSystemPrompt
-                }
-                .font(.footnote)
-                .buttonStyle(.borderless)
-            }
+        } header: {
+            Text("AI 대화")
+        } footer: {
+            Text("메인 화면의 'AI 대화'를 누르면 고른 앱이 열립니다. 구독 중인 앱을 쓰므로 API 요금이 들지 않습니다. 앱이 설치되어 있지 않으면 웹 버전이 열립니다.")
         }
     }
 
@@ -98,9 +90,9 @@ struct SettingsView: View {
                 APIKeyRow(engine: e)
             }
         } header: {
-            Text("API 키")
+            Text("API 키 (AI 번역 엔진용)")
         } footer: {
-            Text("키는 이 아이폰의 키체인에 암호화되어 저장되고, GitHub나 다른 곳으로 보내지지 않습니다. 사용하는 엔진의 키만 넣으면 됩니다.")
+            Text("번역 엔진을 애플 대신 AI로 고를 때만 필요합니다. 키는 이 아이폰의 키체인에 암호화되어 저장되고, GitHub나 다른 곳으로 보내지지 않습니다.")
         }
     }
 

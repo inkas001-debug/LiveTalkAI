@@ -11,6 +11,7 @@ final class AppSettings: ObservableObject {
 
     @Published var translateEngine: Engine { didSet { d.set(translateEngine.rawValue, forKey: "translateEngine") } }
     @Published var chatEngine: Engine { didSet { d.set(chatEngine.rawValue, forKey: "chatEngine") } }
+    @Published var chatApp: ChatApp { didSet { d.set(chatApp.rawValue, forKey: "chatApp") } }
     @Published var micMode: MicMode { didSet { d.set(micMode.rawValue, forKey: "micMode") } }
 
     @Published var speakTranslation: Bool { didSet { d.set(speakTranslation, forKey: "speakTranslation") } }
@@ -40,6 +41,7 @@ final class AppSettings: ObservableObject {
             "myLang": "ko",
             "translateEngine": Engine.apple.rawValue,
             "chatEngine": Engine.gemini.rawValue,
+            "chatApp": ChatApp.claude.rawValue,
             "micMode": MicMode.auto.rawValue,
             "speakTranslation": true,
             "speakMine": true,
@@ -64,6 +66,7 @@ final class AppSettings: ObservableObject {
         myLangID = d.string(forKey: "myLang") ?? "ko"
         translateEngine = Engine(rawValue: d.string(forKey: "translateEngine") ?? "") ?? .apple
         chatEngine = chat
+        chatApp = ChatApp(rawValue: d.string(forKey: "chatApp") ?? "") ?? .claude
         micMode = MicMode(rawValue: d.string(forKey: "micMode") ?? "") ?? .auto
         speakTranslation = d.bool(forKey: "speakTranslation")
         speakMine = d.bool(forKey: "speakMine")
