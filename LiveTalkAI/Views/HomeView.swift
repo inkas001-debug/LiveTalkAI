@@ -47,13 +47,21 @@ struct HomeView: View {
         }
     }
 
+    /// 1) 앱 전용 주소  2) 유니버설 링크  3) 앱이 없으면 앱 안 웹
+    private func openChatApp(_ app: ChatApp) {
+        Task { @MainActor in
+            for scheme in app.appSchemes {
+                if let url = URL(string: scheme), await UIApplication.shared.open(url) { return }
+            }
+            if await UIApplication.shared.open(app.url, options: [.universalLinksOnly: true]) { return }
+            webURL = ExternalAIBar.IdentifiableURL(url: app.url)
+        }
+    }
+
     /// AI 대화: 설정에서 고른 앱(Claude/ChatGPT/Gemini/DeepSeek)을 바로 열기
     private var chatAppCard: some View {
         Button {
-            let url = settings.chatApp.url
-            UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
-                if !opened { webURL = ExternalAIBar.IdentifiableURL(url: url) }
-            }
+            openChatApp(settings.chatApp)
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 Image(systemName: "bubble.left.and.bubble.right.fill")

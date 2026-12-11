@@ -9,6 +9,7 @@ struct SettingsView: View {
             languageSection
             aiSection
             interpreterSection
+            voiceSection
             chatSection
             keySection
             modelSection
@@ -117,6 +118,53 @@ struct SettingsView: View {
             Text("동시통역")
         } footer: {
             Text("실시간 미리보기는 항상 애플 내장 번역(기기 내, 무료)으로 보여 주고, 문장이 끝나면 선택한 번역 엔진의 결과로 바뀝니다. 스피커로 크게 읽을 때는 '읽어 주는 동안 듣기 멈춤'을 켜면 번역 음성이 다시 마이크로 들어가는 것을 막을 수 있습니다. 이어폰을 쓰면 꺼 두세요.")
+        }
+    }
+
+    // MARK: 번역 음성 (목소리)
+
+    @State private var voiceTick = 0
+
+    private var voiceSection: some View {
+        let lang = settings.myLang.ttsCode
+        let key = "voice.\(lang)"
+        let list = Speaker.voices(for: lang)
+        return Section {
+            Picker("\(settings.myLang.name) 목소리", selection: Binding(
+                get: { let _ = voiceTick; return UserDefaults.standard.string(forKey: key) ?? "" },
+                set: { id in
+                    if id.isEmpty { UserDefaults.standard.removeObject(forKey: key) }
+                    else { UserDefaults.standard.set(id, forKey: key) }
+                    voiceTick += 1
+                })) {
+                Text("자동 (가장 좋은 품질)").tag("")
+                ForEach(list, id: \.identifier) { v in
+                    Text("\(v.name) · \(Speaker.qualityLabel(v))").tag(v.identifier)
+                }
+            }
+            VStack(alignment: .leading) {
+                Text("목소리 높이: \(String(format: "%.2f", settings.speechPitch))")
+                Slider(value: $settings.speechPitch, in: 0.8...1.2)
+            }
+            Button {
+                Speaker.shared.speak(sampleText(for: settings.myLang.id), lang: lang, rate: settings.speechRate)
+            } label: {
+                Label("들어보기", systemImage: "play.circle")
+            }
+        } header: {
+            Text("번역 음성 (목소리)")
+        } footer: {
+            Text("기계적인 목소리가 싫으면 아이폰 설정 → 손쉬운 사용 → 읽기 및 말하기 → 음성 → \(settings.myLang.name)에서 '고품질/최고품질' 목소리를 내려받은 뒤 여기서 고르세요. 내려받은 뒤 이 화면을 다시 열면 목록에 나타납니다.")
+        }
+    }
+
+    private func sampleText(for id: String) -> String {
+        switch id {
+        case "ko": return "안녕하세요. 지금 들리는 목소리로 번역을 읽어 드립니다."
+        case "en": return "Hello. This is the voice that will read your translations."
+        case "ja": return "こんにちは。この声で翻訳を読み上げます。"
+        case "zh": return "你好。我会用这个声音朗读翻译。"
+        default: return "Hello."
         }
     }
 

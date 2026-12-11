@@ -130,6 +130,16 @@ enum ChatApp: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 앱을 직접 여는 주소 후보 (앱마다 다름, 차례로 시도)
+    var appSchemes: [String] {
+        switch self {
+        case .claude: return ["claude://"]
+        case .chatgpt: return ["chatgpt://", "com.openai.chat://"]
+        case .gemini: return ["googlegemini://", "gemini://"]
+        case .deepseek: return ["deepseek://", "com.deepseek.chat://"]
+        }
+    }
+
     /// 앱이 있으면 앱으로 열리고, 없으면 웹으로 열리는 주소
     var url: URL {
         switch self {

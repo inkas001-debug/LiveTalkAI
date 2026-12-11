@@ -24,6 +24,7 @@ final class AppSettings: ObservableObject {
     @Published var mineToSpeaker: Bool { didSet { d.set(mineToSpeaker, forKey: "mineToSpeaker") } }
     @Published var showCardForMine: Bool { didSet { d.set(showCardForMine, forKey: "showCardForMine") } }
     @Published var speechRate: Float { didSet { d.set(speechRate, forKey: "speechRate") } }
+    @Published var speechPitch: Float { didSet { d.set(speechPitch, forKey: "speechPitch") } }
     @Published var onDeviceSpeech: Bool { didSet { d.set(onDeviceSpeech, forKey: "onDeviceSpeech") } }
     @Published var pauseWhileSpeaking: Bool { didSet { d.set(pauseWhileSpeaking, forKey: "pauseWhileSpeaking") } }
     @Published var silenceSeconds: Double { didSet { d.set(silenceSeconds, forKey: "silenceSeconds") } }
@@ -53,6 +54,7 @@ final class AppSettings: ObservableObject {
             "mineToSpeaker": true,
             "showCardForMine": true,
             "speechRate": AVSpeechUtteranceDefaultSpeechRate,
+            "speechPitch": 1.0,
             "onDeviceSpeech": false,
             "pauseWhileSpeaking": false,
             "silenceSeconds": 0.9,
@@ -84,6 +86,7 @@ final class AppSettings: ObservableObject {
         mineToSpeaker = d.bool(forKey: "mineToSpeaker")
         showCardForMine = d.bool(forKey: "showCardForMine")
         speechRate = d.float(forKey: "speechRate")
+        speechPitch = d.float(forKey: "speechPitch")
         onDeviceSpeech = d.bool(forKey: "onDeviceSpeech")
         pauseWhileSpeaking = d.bool(forKey: "pauseWhileSpeaking")
         silenceSeconds = d.double(forKey: "silenceSeconds")

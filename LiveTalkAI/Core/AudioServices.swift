@@ -399,7 +399,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         let clean = text.trimmed
         guard !clean.isEmpty else { return }
         let u = AVSpeechUtterance(string: clean)
-        u.voice = AVSpeechSynthesisVoice(language: lang)
+        u.voice = Speaker.voice(for: lang)
+        u.pitchMultiplier = AppSettings.shared.speechPitch
+        u.postUtteranceDelay = 0.05
         u.rate = max(AVSpeechUtteranceMinimumSpeechRate, min(AVSpeechUtteranceMaximumSpeechRate, rate))
         if toSpeaker {
             try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
@@ -410,6 +412,44 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     func stop() {
         synth.stopSpeaking(at: .immediate)
+    }
+
+    // MARK: 목소리 고르기
+
+    /// 그 언어의 목소리 목록 (좋은 품질 순)
+    static func voices(for lang: String) -> [AVSpeechSynthesisVoice] {
+        let code = String(lang.prefix(2))
+        return AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language == lang || $0.language.hasPrefix(code + "-") }
+            .sorted { rank($0) > rank($1) }
+    }
+
+    private static func rank(_ v: AVSpeechSynthesisVoice) -> Int {
+        var r: Int
+        switch v.quality {
+        case .premium: r = 300
+        case .enhanced: r = 200
+        default: r = 100
+        }
+        if v.voiceTraits.contains(.isNoveltyVoice) { r -= 150 }   // 장난감 목소리 제외
+        return r
+    }
+
+    /// 설정에서 고른 목소리, 없으면 가장 좋은 품질
+    static func voice(for lang: String) -> AVSpeechSynthesisVoice? {
+        if let id = UserDefaults.standard.string(forKey: "voice.\(lang)"),
+           let v = AVSpeechSynthesisVoice(identifier: id) {
+            return v
+        }
+        return voices(for: lang).first ?? AVSpeechSynthesisVoice(language: lang)
+    }
+
+    static func qualityLabel(_ v: AVSpeechSynthesisVoice) -> String {
+        switch v.quality {
+        case .premium: return "최고품질"
+        case .enhanced: return "고품질"
+        default: return "기본"
+        }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
