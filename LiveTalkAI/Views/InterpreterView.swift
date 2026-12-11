@@ -309,6 +309,20 @@ struct InterpreterView: View {
                     Circle().fill(Color.red).frame(width: 8, height: 8)
                     Text("듣는 중").font(.caption).foregroundStyle(.secondary)
                 }
+                // 번역 음성 듣기 켜기/끄기
+                Button {
+                    settings.speakTranslation.toggle()
+                    if !settings.speakTranslation { Speaker.shared.stop() }
+                } label: {
+                    Label(settings.speakTranslation ? "음성 켜짐" : "음성 꺼짐",
+                          systemImage: settings.speakTranslation ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .font(.caption)
+                        .labelStyle(.titleAndIcon)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(settings.speakTranslation ? Color.purple.opacity(0.18) : Color(.systemGray5)))
+                        .foregroundStyle(settings.speakTranslation ? Color.purple : Color.secondary)
+                }
                 Button {
                     vm.clear()
                 } label: {
