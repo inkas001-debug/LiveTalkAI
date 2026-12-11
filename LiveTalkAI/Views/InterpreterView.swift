@@ -477,7 +477,6 @@ struct InterpreterView: View {
             controlsVisible = false                // 자막 부분을 누르면 숨김 (통역 중일 때)
         }
     }
-    }
 
     // MARK: 상단 언어 선택 (영어 ▾  ⇄  한국어 ▾)
 
