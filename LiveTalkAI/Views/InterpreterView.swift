@@ -397,7 +397,7 @@ struct InterpreterView: View {
                 }
             }
             ToolbarItem(placement: .principal) { languageBar }
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 // 원문(영어) 자막 복사
                 Button {
                     UIPasteboard.general.string = vm.originalText
@@ -407,14 +407,6 @@ struct InterpreterView: View {
                     }
                 } label: {
                     Image(systemName: "doc.on.doc")
-                        .font(.system(size: 15))
-                }
-                .disabled(vm.lines.isEmpty && vm.partial.isEmpty)
-                // 원문·번역 화면 지우기
-                Button {
-                    vm.clear()
-                } label: {
-                    Image(systemName: "eraser")
                         .font(.system(size: 15))
                 }
                 .disabled(vm.lines.isEmpty && vm.partial.isEmpty)
