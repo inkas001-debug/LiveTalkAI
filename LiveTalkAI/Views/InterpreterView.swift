@@ -383,6 +383,12 @@ struct InterpreterView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(translationFill)
             }
+            // 가운데(자막)를 누르면 위·아래 숨김, 맨 위나 맨 아래를 누르면 다시 나타남
+            .simultaneousGesture(
+                SpatialTapGesture().onEnded { value in
+                    handleTap(y: value.location.y, height: geo.size.height)
+                }
+            )
         }
         .overlay(alignment: .bottom) {
             controls
@@ -390,13 +396,20 @@ struct InterpreterView: View {
                 .allowsHitTesting(controlsVisible)
         }
         .background(translationFill.ignoresSafeArea(edges: .bottom))
-        // 화면을 누르거나 위·아래로 밀면 버튼이 다시 나타남
-        .simultaneousGesture(TapGesture().onEnded { revealControls() })
-        .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in revealControls() })
         .toolbar(controlsVisible ? .visible : .hidden, for: .navigationBar)
         .animation(.easeInOut(duration: 0.25), value: controlsVisible)
         .onChange(of: vm.isRunning) {
-            if vm.isRunning { revealControls() } else { hideTask?.cancel(); controlsVisible = true }
+            hideTask?.cancel()
+            if vm.isRunning {
+                // 통역을 시작하면 잠시 뒤 위·아래를 숨기고 자막만 보여 줌
+                hideTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard !Task.isCancelled, vm.isRunning else { return }
+                    controlsVisible = false
+                }
+            } else {
+                controlsVisible = true
+            }
         }
         .navigationBarBackButtonHidden(true)
         .navigationBarTitleDisplayMode(.inline)
@@ -428,7 +441,6 @@ struct InterpreterView: View {
                 // 원문·번역 화면 지우기
                 Button {
                     vm.clear()
-                    revealControls()
                 } label: {
                     Image(systemName: "eraser")
                         .font(.system(size: 15))
@@ -455,16 +467,16 @@ struct InterpreterView: View {
         }
     }
 
-    /// 버튼을 보여 주고, 통역 중이면 3초 뒤 다시 숨김
-    private func revealControls() {
-        if !controlsVisible { controlsVisible = true }
+    /// 누른 위치에 따라 위·아래 버튼 숨김/표시
+    private func handleTap(y: CGFloat, height: CGFloat) {
         hideTask?.cancel()
-        guard vm.isRunning else { return }
-        hideTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard !Task.isCancelled, vm.isRunning else { return }
-            controlsVisible = false
+        let edge = height * 0.16
+        if y < edge || y > height - edge {
+            controlsVisible = true                 // 맨 위·맨 아래를 누르면 나타남
+        } else if vm.isRunning {
+            controlsVisible = false                // 자막 부분을 누르면 숨김 (통역 중일 때)
         }
+    }
     }
 
     // MARK: 상단 언어 선택 (영어 ▾  ⇄  한국어 ▾)
@@ -544,9 +556,6 @@ struct InterpreterView: View {
                                        .init(color: .black, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             )
-            .onScrollPhaseChange { _, phase in
-                if phase == .interacting { revealControls() }
-            }
             .onChange(of: vm.lines.count) { scrollToEnd(proxy) }
             .onChange(of: vm.partial) { scrollToEnd(proxy) }
             .onChange(of: vm.partialTranslation) { scrollToEnd(proxy) }
