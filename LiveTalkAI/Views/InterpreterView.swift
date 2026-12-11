@@ -325,8 +325,8 @@ struct InterpreterView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if vm.lines.isEmpty && vm.partial.isEmpty {
                         Text(original
-                             ? "'통역 시작'을 누르면 들리는 말이 여기에 나타납니다."
-                             : "번역이 여기에 나타납니다.")
+                             ? "원문 자막\n'통역 시작'을 누르면 들리는 말이 여기에 나타납니다."
+                             : "번역 자막\n번역이 여기에 나타납니다.")
                             .font(.system(size: textSize))
                             .foregroundStyle(Color(.systemGray3))
                             .padding(.top, 20)

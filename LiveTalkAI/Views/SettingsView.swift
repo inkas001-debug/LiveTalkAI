@@ -142,10 +142,21 @@ struct SettingsView: View {
     // MARK: 오디오 상태
 
     private var audioSection: some View {
-        Section("현재 오디오 연결") {
+        Section {
             Text(routeInfo).font(.footnote)
             Button("다시 확인") { routeInfo = AudioRouteManager.routeDescription() }
+        } header: {
+            Text("현재 오디오 연결")
+        } footer: {
+            Text("앱 버전 \(appVersion)")
         }
+    }
+
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let v = info?["CFBundleShortVersionString"] as? String ?? "-"
+        let b = info?["CFBundleVersion"] as? String ?? "-"
+        return "\(v) (빌드 \(b))"
     }
 }
 

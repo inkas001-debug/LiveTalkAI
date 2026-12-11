@@ -38,12 +38,21 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             build | tee xcodebuild.log | grep -E "error:|warning: .*deprecated|BUILD (SUCCEEDED|FAILED)" || true
           test -d build/Build/Products/Release-iphoneos/LiveTalkAI.app
 
       - name: Show errors
         if: failure()
         run: grep -n -E "error:" xcodebuild.log | head -80 || true
+
+      - name: Check app icon and version
+        run: |
+          APP=build/Build/Products/Release-iphoneos/LiveTalkAI.app
+          ls "$APP"
+          plutil -p "$APP/Info.plist" | grep -A6 -E "CFBundleIcons|CFBundleVersion|CFBundleShortVersionString"
+          plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$APP/Info.plist"
+          ls "$APP" | grep -E "AppIcon|Assets.car"
 
       - name: Package IPA
         run: |
@@ -55,6 +64,6 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: LiveTalkAI-ipa
+          name: LiveTalkAI-ipa-build${{ github.run_number }}
           path: LiveTalkAI.ipa
           retention-days: 30
