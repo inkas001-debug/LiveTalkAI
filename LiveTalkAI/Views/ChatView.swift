@@ -146,42 +146,39 @@ final class ChatViewModel: ObservableObject {
 
 struct ChatView: View {
     @EnvironmentObject var settings: AppSettings
-    @StateObject private var vm = ChatViewModel()
+    @ObservedObject var vm: ChatViewModel
     @FocusState private var focused: Bool
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                messageList
-                Divider()
-                inputBar
-            }
-            .navigationTitle("AI 대화")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Picker("AI 엔진", selection: $settings.chatEngine) {
-                            ForEach(Engine.aiEngines) { e in
-                                Text(e.title).tag(e)
-                            }
+        VStack(spacing: 0) {
+            messageList
+            Divider()
+            inputBar
+        }
+        .navigationTitle("AI 대화")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Picker("AI 엔진", selection: $settings.chatEngine) {
+                        ForEach(Engine.aiEngines) { e in
+                            Text(e.title).tag(e)
                         }
-                    } label: {
-                        Label(settings.chatEngine.shortTitle, systemImage: "cpu")
-                            .labelStyle(.titleAndIcon)
-                            .font(.footnote)
                     }
+                } label: {
+                    Label(settings.chatEngine.shortTitle, systemImage: "cpu")
+                        .labelStyle(.titleAndIcon)
+                        .font(.footnote)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        vm.clear()
-                    } label: {
-                        Image(systemName: "square.and.pencil")
-                    }
-                    .disabled(vm.messages.isEmpty)
+                Button {
+                    vm.clear()
+                } label: {
+                    Image(systemName: "square.and.pencil")
                 }
+                .disabled(vm.messages.isEmpty)
             }
         }
+        .onDisappear { vm.stopListening() }
     }
 
     private var messageList: some View {

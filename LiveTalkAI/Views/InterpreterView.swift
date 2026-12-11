@@ -128,6 +128,21 @@ final class InterpreterViewModel: ObservableObject {
         }
     }
 
+    /// 듣는 언어가 바뀌면 음성인식 언어도 바꿈
+    func languageChanged() {
+        guard isRunning else { return }
+        do {
+            try streamer.switchLanguage(localeID: sourceLang.speechLocale)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// 내보내기용 전체 자막
+    var transcriptText: String {
+        lines.map { "\($0.original)\n\($0.translated)" }.joined(separator: "\n\n")
+    }
+
     /// 번역 음성을 아이폰 스피커로 읽으면 마이크에 섞여 원문을 놓침
     func updateHint() {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
@@ -288,7 +303,8 @@ final class InterpreterViewModel: ObservableObject {
 
 struct InterpreterView: View {
     @EnvironmentObject var settings: AppSettings
-    @StateObject private var vm = InterpreterViewModel()
+    @ObservedObject var vm: InterpreterViewModel
+    @Environment(\.dismiss) private var dismiss
 
     private let currentSize: CGFloat = 19   // 지금 들리는 문장
     private let pastSize: CGFloat = 14      // 지나간 문장
@@ -301,81 +317,65 @@ struct InterpreterView: View {
     })
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            GeometryReader { geo in
-                VStack(spacing: 0) {
-                    pane(original: true)
-                        .frame(height: geo.size.height * 0.48)
-                    glowDivider
-                    pane(original: false)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(translationFill)
-                }
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                pane(original: true)
+                    .frame(height: geo.size.height * 0.47)
+                glowDivider
+                pane(original: false)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(translationFill)
             }
         }
         .overlay(alignment: .bottom) { controls }
-        .fullScreenCover(item: $vm.bigCard) { card in
-            BigCardView(text: card.text)
+        .background(translationFill.ignoresSafeArea(edges: .bottom))
+        .navigationBarBackButtonHidden(true)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    vm.stop()
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(Color.primary)
+                }
+            }
+            ToolbarItem(placement: .principal) { languageBar }
+        }
+        .onChange(of: settings.theirLangID) { vm.languageChanged() }
+        .onDisappear { vm.stop() }
+    }
+
+    // MARK: 상단 언어 선택 (영어 ▾  ⇄  한국어 ▾)
+
+    private var languageBar: some View {
+        HStack(spacing: 18) {
+            languageMenu(selection: $settings.theirLangID, name: settings.theirLang.name)
+            Button {
+                settings.swapLanguages()
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Color.purple)
+            }
+            languageMenu(selection: $settings.myLangID, name: settings.myLang.name)
         }
     }
 
-    // MARK: 상단 바
-
-    private var topBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(vm.myTurn ? settings.myLang.name : settings.theirLang.name).bold()
-                Image(systemName: "arrow.right").font(.footnote)
-                Text(vm.myTurn ? settings.theirLang.name : settings.myLang.name).bold()
-                Button {
-                    settings.swapLanguages()
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right.circle")
-                }
-                .disabled(vm.isRunning)
-                Text(settings.translateEngine.shortTitle)
-                    .font(.caption)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.purple.opacity(0.15)))
-                Spacer()
-                if vm.isRunning {
-                    Circle().fill(Color.red).frame(width: 8, height: 8)
-                    Text("듣는 중").font(.caption).foregroundStyle(.secondary)
-                }
-                // 번역 음성 듣기 켜기/끄기
-                Button {
-                    settings.speakTranslation.toggle()
-                    if !settings.speakTranslation { Speaker.shared.stop() }
-                    vm.updateHint()
-                } label: {
-                    Label(settings.speakTranslation ? "음성 켜짐" : "음성 꺼짐",
-                          systemImage: settings.speakTranslation ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                        .font(.caption)
-                        .labelStyle(.titleAndIcon)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(settings.speakTranslation ? Color.purple.opacity(0.18) : Color(.systemGray5)))
-                        .foregroundStyle(settings.speakTranslation ? Color.purple : Color.secondary)
-                }
-                Button {
-                    vm.clear()
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .disabled(vm.lines.isEmpty)
+    private func languageMenu(selection: Binding<String>, name: String) -> some View {
+        Menu {
+            Picker("언어", selection: selection) {
+                ForEach(Lang.all) { l in Text(l.name).tag(l.id) }
             }
-            if let e = vm.errorMessage {
-                Text(e).font(.caption).foregroundStyle(Color.red)
-            } else if let h = vm.hint {
-                Text(h).font(.caption2).foregroundStyle(Color.orange)
-            } else if !vm.routeInfo.isEmpty {
-                Text(vm.routeInfo).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        } label: {
+            HStack(spacing: 4) {
+                Text(name).font(.headline.weight(.regular))
+                Image(systemName: "arrowtriangle.down.fill").font(.system(size: 9))
             }
+            .foregroundStyle(Color.primary)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
     }
 
     // MARK: 원문 / 번역 영역
@@ -384,14 +384,14 @@ struct InterpreterView: View {
         let live = original ? vm.partial : vm.partialTranslation
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     if vm.lines.isEmpty && vm.partial.isEmpty {
                         Text(original
-                             ? "원문 자막\n'통역 시작'을 누르면 들리는 말이 여기에 나타납니다."
+                             ? "원문 자막\n아래 보라색 버튼을 누르면 들리는 말이 여기에 나타납니다."
                              : "번역 자막\n번역이 여기에 나타납니다.")
-                            .font(.system(size: pastSize))
-                            .foregroundStyle(Color(.systemGray3))
-                            .padding(.top, 20)
+                            .font(.system(size: pastSize + 1))
+                            .foregroundStyle(Color(.systemGray2))
+                            .padding(.top, 24)
                     }
                     ForEach(Array(vm.lines.enumerated()), id: \.element.id) { index, line in
                         let isCurrent = index == vm.lines.count - 1 && live.isEmpty
@@ -412,12 +412,19 @@ struct InterpreterView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     // 아래쪽은 떠 있는 버튼에 가리지 않도록 여백
-                    Color.clear.frame(height: original ? 8 : 96).id("end")
+                    Color.clear.frame(height: original ? 10 : 110).id("end")
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
+                .padding(.horizontal, 22)
+                .padding(.top, 10)
             }
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .mask(
+                // 위쪽 끝은 흐리게 사라지도록
+                LinearGradient(stops: [.init(color: .clear, location: 0),
+                                       .init(color: .black, location: 0.07),
+                                       .init(color: .black, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            )
             .onChange(of: vm.lines.count) { scrollToEnd(proxy) }
             .onChange(of: vm.partial) { scrollToEnd(proxy) }
             .onChange(of: vm.partialTranslation) { scrollToEnd(proxy) }
@@ -434,7 +441,6 @@ struct InterpreterView: View {
     /// 지금 말하는 문장은 진하게, 지난 문장은 회색
     private func color(for line: InterpreterViewModel.Line, isCurrent: Bool) -> Color {
         if line.failed { return Color.red }
-        if line.mine { return isCurrent ? Color.orange : Color.orange.opacity(0.55) }
         return isCurrent ? Color.primary : Color(.systemGray)
     }
 
@@ -457,50 +463,78 @@ struct InterpreterView: View {
         .frame(height: 10)
     }
 
-    // MARK: 아래 떠 있는 버튼
+    // MARK: 아래 버튼 (음성 켜기/끄기 · 시작/일시정지 · 더보기)
 
     private var controls: some View {
-        HStack(spacing: 26) {
-            AttachButton(onImages: { vm.translatePhotos($0) }) {
-                VStack(spacing: 2) {
-                    Image(systemName: vm.photoBusy ? "hourglass" : "camera.viewfinder")
+        VStack(spacing: 10) {
+            if let e = vm.errorMessage {
+                notice(e, color: Color.red)
+            } else if let h = vm.hint {
+                notice(h, color: Color.orange)
+            }
+            HStack {
+                Button {
+                    settings.speakTranslation.toggle()
+                    if !settings.speakTranslation { Speaker.shared.stop() }
+                    vm.updateHint()
+                } label: {
+                    Image(systemName: settings.speakTranslation ? "speaker.wave.2.fill" : "speaker.slash.fill")
                         .font(.title3)
-                        .frame(width: 44, height: 44)
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 58, height: 58)
                         .background(Circle().fill(Color(.systemBackground)))
-                    Text("사진 번역").font(.system(size: 10))
+                        .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+                }
+
+                Spacer()
+
+                Button {
+                    vm.toggleRunning()
+                } label: {
+                    Image(systemName: vm.isRunning ? "pause.fill" : "mic.fill")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 82, height: 82)
+                        .background(Circle().fill(Color(red: 0.55, green: 0.33, blue: 0.93)))
+                        .shadow(color: Color.purple.opacity(0.35), radius: 10, y: 4)
+                }
+
+                Spacer()
+
+                Menu {
+                    ShareLink(item: vm.transcriptText) {
+                        Label("자막 내보내기", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(vm.lines.isEmpty)
+                    Button(role: .destructive) {
+                        vm.clear()
+                    } label: {
+                        Label("자막 지우기", systemImage: "trash")
+                    }
+                    .disabled(vm.lines.isEmpty)
+                } label: {
+                    Image(systemName: "arrow.right")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 58, height: 58)
+                        .background(Circle().fill(Color(.systemBackground)))
+                        .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
                 }
             }
-
-            Button {
-                vm.toggleRunning()
-            } label: {
-                Image(systemName: vm.isRunning ? "stop.fill" : "mic.fill")
-                    .font(.title2)
-                    .frame(width: 60, height: 60)
-                    .background(Circle().fill(vm.isRunning ? Color.red : Color.purple))
-                    .foregroundStyle(Color.white)
-                    .shadow(color: Color.purple.opacity(0.35), radius: 8, y: 3)
-            }
-
-            Button {
-                vm.toggleMyTurn()
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "person.wave.2.fill")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(vm.myTurn ? Color.orange : Color(.systemBackground)))
-                        .foregroundStyle(vm.myTurn ? Color.white : Color.primary)
-                    Text(vm.myTurn ? "내 말 듣는 중" : "내가 말하기").font(.system(size: 10))
-                }
-            }
-            .disabled(!vm.isRunning)
-            .opacity(vm.isRunning ? 1 : 0.4)
+            .padding(.horizontal, 32)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .padding(.bottom, 14)
+        .padding(.bottom, 18)
+    }
+
+    private func notice(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(color)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color(.systemBackground).opacity(0.9)))
+            .padding(.horizontal, 20)
     }
 }
 

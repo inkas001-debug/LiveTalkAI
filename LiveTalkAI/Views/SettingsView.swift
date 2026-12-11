@@ -5,17 +5,16 @@ struct SettingsView: View {
     @State private var routeInfo = AudioRouteManager.routeDescription()
 
     var body: some View {
-        NavigationStack {
-            Form {
-                languageSection
-                interpreterSection
-                chatSection
-                keySection
-                modelSection
-                audioSection
-            }
-            .navigationTitle("설정")
+        Form {
+            languageSection
+            interpreterSection
+            chatSection
+            keySection
+            modelSection
+            audioSection
         }
+        .navigationTitle("설정")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     // MARK: 언어
