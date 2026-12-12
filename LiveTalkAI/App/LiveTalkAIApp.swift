@@ -28,5 +28,6 @@ struct ContentView: View {
             await AppleTranslator.reverse.run(session: session)
         }
         .onAppear { settings.syncAppleTranslators() }
+        .task { await LanguageCatalog.load() }
     }
 }

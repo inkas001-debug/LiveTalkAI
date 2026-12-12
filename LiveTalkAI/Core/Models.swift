@@ -10,7 +10,10 @@ struct Lang: Identifiable, Hashable {
     let translationCode: String // 애플 번역
     let ttsCode: String       // 음성 출력
 
-    static let all: [Lang] = [
+    /// 기본 목록 + 앱 실행 시 애플 번역이 지원하는 언어를 자동으로 추가 (LanguageCatalog)
+    static var all: [Lang] = base
+
+    static let base: [Lang] = [
         Lang(id: "ko", name: "한국어", englishName: "Korean", speechLocale: "ko-KR", translationCode: "ko", ttsCode: "ko-KR"),
         Lang(id: "en", name: "영어", englishName: "English", speechLocale: "en-US", translationCode: "en", ttsCode: "en-US"),
         Lang(id: "ja", name: "일본어", englishName: "Japanese", speechLocale: "ja-JP", translationCode: "ja", ttsCode: "ja-JP"),
@@ -25,6 +28,13 @@ struct Lang: Identifiable, Hashable {
         Lang(id: "th", name: "태국어", englishName: "Thai", speechLocale: "th-TH", translationCode: "th", ttsCode: "th-TH"),
         Lang(id: "id", name: "인도네시아어", englishName: "Indonesian", speechLocale: "id-ID", translationCode: "id", ttsCode: "id-ID"),
         Lang(id: "ar", name: "아랍어", englishName: "Arabic", speechLocale: "ar-SA", translationCode: "ar", ttsCode: "ar-SA"),
+        Lang(id: "zh-Hant", name: "중국어(번체)", englishName: "Traditional Chinese", speechLocale: "zh-TW", translationCode: "zh-Hant", ttsCode: "zh-TW"),
+        Lang(id: "en-GB", name: "영어(영국)", englishName: "British English", speechLocale: "en-GB", translationCode: "en-GB", ttsCode: "en-GB"),
+        Lang(id: "nl", name: "네덜란드어", englishName: "Dutch", speechLocale: "nl-NL", translationCode: "nl", ttsCode: "nl-NL"),
+        Lang(id: "hi", name: "힌디어", englishName: "Hindi", speechLocale: "hi-IN", translationCode: "hi", ttsCode: "hi-IN"),
+        Lang(id: "pl", name: "폴란드어", englishName: "Polish", speechLocale: "pl-PL", translationCode: "pl", ttsCode: "pl-PL"),
+        Lang(id: "tr", name: "터키어", englishName: "Turkish", speechLocale: "tr-TR", translationCode: "tr", ttsCode: "tr-TR"),
+        Lang(id: "uk", name: "우크라이나어", englishName: "Ukrainian", speechLocale: "uk-UA", translationCode: "uk", ttsCode: "uk-UA"),
     ]
 
     static func find(_ id: String) -> Lang {

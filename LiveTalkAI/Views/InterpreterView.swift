@@ -501,23 +501,6 @@ struct InterpreterView: View {
                     .background(Capsule().fill(settings.aiRefine ? Color.purple : Color(.systemGray5)))
                     .foregroundStyle(settings.aiRefine ? Color.white : Color.secondary)
                 }
-                // 원문(영어) 자막 복사
-                Button {
-                    UIPasteboard.general.string = vm.originalText
-                    showToast("\(settings.theirLang.name) 자막을 복사했습니다")
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 15))
-                }
-                .disabled(vm.lines.isEmpty && vm.partial.isEmpty)
-                // 원문·번역 화면 지우기
-                Button {
-                    vm.clear()
-                } label: {
-                    Image(systemName: "eraser")
-                        .font(.system(size: 15))
-                }
-                .disabled(vm.lines.isEmpty && vm.partial.isEmpty)
             }
         }
         .overlay(alignment: .top) {
@@ -729,6 +712,13 @@ struct InterpreterView: View {
                 Spacer()
 
                 Menu {
+                    Button {
+                        UIPasteboard.general.string = vm.originalText
+                        showToast("\(settings.theirLang.name) 자막을 복사했습니다")
+                    } label: {
+                        Label("\(settings.theirLang.name) 자막 복사", systemImage: "doc.on.doc")
+                    }
+                    .disabled(vm.lines.isEmpty && vm.partial.isEmpty)
                     ShareLink(item: vm.transcriptText) {
                         Label("자막 내보내기", systemImage: "square.and.arrow.up")
                     }
