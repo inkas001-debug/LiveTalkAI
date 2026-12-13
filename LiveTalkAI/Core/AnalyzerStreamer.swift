@@ -8,6 +8,7 @@ protocol Transcribing: AnyObject {
     var onSegmentEnd: ((String, Int) -> Void)? { get set }
     var onFinal: ((String, Int) -> Void)? { get set }
     var onError: ((String) -> Void)? { get set }
+    var onAudio: ((AVAudioPCMBuffer) -> Void)? { get set }
     var tag: Int { get set }
     var paused: Bool { get set }
     var silenceInterval: TimeInterval { get set }
@@ -97,6 +98,7 @@ final class AnalyzerStreamer: Transcribing {
     var onSegmentEnd: ((String, Int) -> Void)?
     var onFinal: ((String, Int) -> Void)?
     var onError: ((String) -> Void)?
+    var onAudio: ((AVAudioPCMBuffer) -> Void)?
     var tag = 0
     var silenceInterval: TimeInterval = 1.2   // 이 엔진은 스스로 문장을 나눔 (사용 안 함)
     var smartSplit = false
@@ -194,8 +196,10 @@ final class AnalyzerStreamer: Transcribing {
         guard micFormat.sampleRate > 0, micFormat.channelCount > 0 else { throw StreamerError.noInput }
         input.removeTap(onBus: 0)
         let feeder = self.feeder
+        let audio = self.onAudio
         input.installTap(onBus: 0, bufferSize: 4096, format: micFormat) { buffer, _ in
             feeder.feed(buffer)
+            audio?(buffer)
         }
         engine.prepare()
         try engine.start()

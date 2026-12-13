@@ -127,6 +127,8 @@ final class SpeechStreamer {
     /// 확정된 문장 (onSegmentEnd 와 같은 순서로 하나씩 옴)
     var onFinal: ((String, Int) -> Void)?
     var onError: ((String) -> Void)?
+    /// 마이크 소리 (녹음용, 오디오 스레드에서 호출)
+    var onAudio: ((AVAudioPCMBuffer) -> Void)?
 
     var silenceInterval: TimeInterval = 1.2
     /// 쉬지 않고 계속 말할 때(뉴스 등) 강제로 문장을 나누는 기준
@@ -177,8 +179,10 @@ final class SpeechStreamer {
         guard format.sampleRate > 0, format.channelCount > 0 else { throw StreamerError.noInput }
         input.removeTap(onBus: 0)
         let sink = self.sink
+        let audio = self.onAudio
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             sink.append(buffer)
+            audio?(buffer)
         }
         engine.prepare()
         try engine.start()

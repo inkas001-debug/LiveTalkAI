@@ -8,11 +8,12 @@ struct HomeView: View {
     @EnvironmentObject var settings: AppSettings
     @StateObject private var interpreter = InterpreterViewModel()
     @StateObject private var conversation = ConversationViewModel()
+    @StateObject private var smartTalk = SmartTalkViewModel()
     @Environment(\.scenePhase) private var scenePhase
     @State private var webURL: ExternalAIBar.IdentifiableURL?
 
     enum Route: Hashable {
-        case interpreter, conversation, photo, settings
+        case interpreter, conversation, smartTalk, photo, settings
     }
 
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
@@ -27,6 +28,8 @@ struct HomeView: View {
                              detail: "들리는 말을 실시간 자막과 번역으로", color: Color.purple)
                         card(.conversation, title: "대화 번역", icon: "bubble.left.and.text.bubble.right.fill",
                              detail: "마주 보고 번갈아 말하며 번역", color: Color.teal)
+                        card(.smartTalk, title: "Smart Talk", icon: "sparkles.rectangle.stack.fill",
+                             detail: "듣고 번역 + 대답할 말 추천", color: Color.pink)
                         chatAppCard
                         card(.photo, title: "사진 번역", icon: "camera.viewfinder",
                              detail: "메뉴판·표지판을 찍어서 번역", color: Color.orange)
@@ -42,6 +45,7 @@ struct HomeView: View {
                 switch route {
                 case .interpreter: InterpreterView(vm: interpreter)
                 case .conversation: ConversationView(vm: conversation)
+                case .smartTalk: SmartTalkView(vm: smartTalk)
                 case .photo: PhotoTranslateView()
                 case .settings: SettingsView()
                 }
@@ -53,6 +57,8 @@ struct HomeView: View {
             if scenePhase == .background {
                 interpreter.stop()
                 conversation.cancelListening()
+                smartTalk.cancelListening()
+                smartTalk.stopPlayback()
                 Speaker.shared.stop()
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }
