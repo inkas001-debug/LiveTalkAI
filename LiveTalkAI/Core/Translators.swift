@@ -148,9 +148,9 @@ enum TranslationService {
     }
 
     /// 사진 번역: 원문 언어(nil 이면 자동 감지) → 고른 언어
-    static func translatePhoto(_ text: String, source: Lang?, target: Lang) async throws -> String {
+    static func translatePhoto(_ text: String, source: Lang?, target: Lang, allowAI: Bool = true) async throws -> String {
         if let source, source.id == target.id { return text }
-        if let engine = activeAIEngine {
+        if allowAI, let engine = activeAIEngine {
             do {
                 return try await aiTranslate(text, from: source, to: target, context: [], engine: engine)
             } catch {
