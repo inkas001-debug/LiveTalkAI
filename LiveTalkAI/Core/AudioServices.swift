@@ -417,11 +417,13 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     /// 설정의 '들어보기': 무음 스위치가 켜져 있어도 들리도록 재생 전용으로 잠깐 전환
     func preview(_ text: String, lang: String, rate: Float) {
         let session = AVAudioSession.sharedInstance()
-        if session.category != .playAndRecord {
-            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-            try? session.setActive(true)
-        }
         stop()
+        // 통역용(마이크) 설정이 남아 있으면 스피커로 나갈 수 있어서 재생 전용으로 바꿈
+        // 재생 전용은 연결된 블루투스 이어폰(버즈·AirPods)으로 자동 출력됨
+        try? session.overrideOutputAudioPort(.none)
+        restoreRoute = false
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [])
+        try? session.setActive(true)
         speak(text, lang: lang, rate: rate)
     }
 
