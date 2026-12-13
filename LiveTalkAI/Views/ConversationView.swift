@@ -343,6 +343,7 @@ struct ConversationView: View {
         .translationTask(reverse.configuration) { session in
             await AppleTranslator.convReverse.run(session: session)
         }
+        .packDownloader()
         .onAppear { settings.syncConvTranslators() }
         .overlay(alignment: .top) {
             if let toastText {
@@ -365,8 +366,9 @@ struct ConversationView: View {
             get: { vm.missingPackFor != nil },
             set: { if !$0 { vm.missingPackFor = nil } })) {
             Button("내려받기") {
-                if vm.missingPackFor == .mine { AppleTranslator.convReverse.requestDownload() }
-                else { AppleTranslator.convForward.requestDownload() }
+                let mine = vm.missingPackFor == .mine
+                PackDownloader.shared.request(from: mine ? settings.convMyLang : settings.convTheirLang,
+                                              to: mine ? settings.convTheirLang : settings.convMyLang)
                 vm.missingPackFor = nil
             }
             Button("닫기", role: .cancel) { vm.missingPackFor = nil }
@@ -374,7 +376,7 @@ struct ConversationView: View {
             let mine = vm.missingPackFor == .mine
             let from = mine ? settings.convMyLang : settings.convTheirLang
             let to = mine ? settings.convTheirLang : settings.convMyLang
-            Text("\(from.name) → \(to.name) 번역 언어팩을 먼저 내려받아야 합니다. '내려받기'를 누르면 아이폰 다운로드 창이 뜹니다.")
+            Text("\(from.name) → \(to.name) 번역 언어팩을 먼저 내려받아야 합니다. '내려받기'를 누르면 아이폰 다운로드 창이 뜹니다. 창이 안 뜨면 아이폰 설정 → 앱 → 번역 → 언어에서 내려받으세요.")
         }
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Translation
 
 // MARK: - 애플 내장 번역 (Translation 프레임워크, 무료·오프라인)
@@ -225,4 +226,46 @@ enum TranslationService {
         }
         return try await appleTranslate(text, forward: forward)
     }
+}
+
+// MARK: - 언어팩 내려받기 (알림창이 닫힌 뒤 새 세션으로 다운로드 창을 띄움)
+
+@MainActor
+final class PackDownloader: ObservableObject {
+    static let shared = PackDownloader()
+    @Published var configuration: TranslationSession.Configuration?
+
+    func request(from: Lang, to: Lang) {
+        configuration = nil
+        // 알림창이 완전히 닫힌 뒤에 띄워야 아이폰 다운로드 창이 나타남
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            self.configuration = TranslationSession.Configuration(
+                source: Locale.Language(identifier: from.translationCode),
+                target: Locale.Language(identifier: to.translationCode))
+        }
+    }
+
+    /// 다운로드가 끝나면 번역 세션들을 새로 시작
+    func finished() {
+        configuration = nil
+        for t in [AppleTranslator.forward, .reverse, .convForward, .convReverse, .smart, .smartReverse, .photo]
+        where t.configuration != nil {
+            t.requestDownload()
+        }
+    }
+}
+
+private struct PackDownloaderModifier: ViewModifier {
+    @ObservedObject private var downloader = PackDownloader.shared
+    func body(content: Content) -> some View {
+        content.translationTask(downloader.configuration) { session in
+            try? await session.prepareTranslation()
+            await MainActor.run { PackDownloader.shared.finished() }
+        }
+    }
+}
+
+extension View {
+    /// 이 화면에서 언어팩 다운로드 창을 띄울 수 있게 함
+    func packDownloader() -> some View { modifier(PackDownloaderModifier()) }
 }

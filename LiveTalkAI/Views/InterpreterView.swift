@@ -558,11 +558,12 @@ struct InterpreterView: View {
             vm.errorMessage = nil
             Task { _ = await vm.checkLanguagePack() }
         }
+        .packDownloader()
         .alert("번역 언어팩이 없습니다", isPresented: $vm.missingPack) {
-            Button("내려받기") { AppleTranslator.forward.requestDownload() }
+            Button("내려받기") { PackDownloader.shared.request(from: settings.theirLang, to: settings.myLang) }
             Button("닫기", role: .cancel) {}
         } message: {
-            Text("\(settings.theirLang.name) → \(settings.myLang.name) 번역에 필요한 언어팩을 먼저 내려받아야 합니다. '내려받기'를 누르면 아이폰 다운로드 창이 뜹니다(와이파이 권장). 다 받은 뒤 다시 시작하세요.")
+            Text("\(settings.theirLang.name) → \(settings.myLang.name) 번역에 필요한 언어팩을 먼저 내려받아야 합니다. '내려받기'를 누르면 아이폰 다운로드 창이 뜹니다(와이파이 권장). 다 받은 뒤 다시 시작하세요. 창이 안 뜨면 아이폰 설정 → 앱 → 번역 → 언어에서 내려받으세요.")
         }
         .onDisappear {
             hideTask?.cancel()

@@ -394,6 +394,7 @@ struct SmartTalkView: View {
         .translationTask(reverseTranslator.configuration) { session in
             await AppleTranslator.smartReverse.run(session: session)
         }
+        .packDownloader()
         .onAppear { settings.syncSmartTranslator() }
         .onDisappear {
             vm.cancelListening()
@@ -413,10 +414,10 @@ struct SmartTalkView: View {
             }
         }
         .alert("번역 언어팩이 없습니다", isPresented: $vm.missingPack) {
-            Button("내려받기") { AppleTranslator.smart.requestDownload() }
+            Button("내려받기") { PackDownloader.shared.request(from: settings.smartTheirLang, to: settings.smartMyLang) }
             Button("닫기", role: .cancel) {}
         } message: {
-            Text("\(settings.smartTheirLang.name) → \(settings.smartMyLang.name) 번역 언어팩을 먼저 내려받아야 합니다. '내려받기'를 누르면 아이폰 다운로드 창이 뜹니다.")
+            Text("\(settings.smartTheirLang.name) → \(settings.smartMyLang.name) 번역 언어팩을 먼저 내려받아야 합니다. '내려받기'를 누르면 아이폰 다운로드 창이 뜹니다. 창이 안 뜨면 아이폰 설정 → 앱 → 번역 → 언어에서 내려받으세요.")
         }
     }
 
