@@ -263,22 +263,30 @@ enum ReplySuggester {
         return "추천 답변은 iOS 26 이상에서 애플 AI로 만들 수 있습니다."
     }
 
-    static func suggest(heard: String, context: [String], their: Lang, my: Lang) async throws -> [SmartReply] {
+    /// 추천 답변 언어: 들은 말이 한국어면 오른쪽 언어(예: 중국어)로, 아니면 들은 언어(예: 일본어)로
+    static func replyLanguage(their: Lang, my: Lang) -> Lang {
+        (their.id == "ko" && my.id != "ko") ? my : their
+    }
+
+    static func suggest(heard: String, context: [String], heardLang: Lang, rightLang: Lang) async throws -> [SmartReply] {
+        let their = replyLanguage(their: heardLang, my: rightLang)              // 답변 언어
+        let my = (their.id == heardLang.id) ? rightLang : heardLang              // 뜻 풀이 언어 (보통 한국어)
+        let meaningTranslator = (their.id == heardLang.id) ? AppleTranslator.smart : AppleTranslator.smartReverse
         var replies: [SmartReply] = []
         if let engine = TranslationService.activeAIEngine {
-            let task = Task { try await aiSuggest(heard: heard, context: context, their: their, my: my, engine: engine) }
+            let task = Task { try await aiSuggest(heard: heard, heardLang: heardLang, context: context, their: their, my: my, engine: engine) }
             if let r = await within(task, seconds: 15), !r.isEmpty { replies = r }
         }
         if replies.isEmpty {
             if let problem = onDeviceProblem { throw Failure.message(problem) }
-            let texts = try await onDeviceSuggest(heard: heard, context: context, their: their, my: my)
+            let texts = try await onDeviceSuggest(heard: heard, heardLang: heardLang, context: context, their: their, my: my)
             replies = texts.map { SmartReply(text: $0, meaning: "", reading: "") }
         }
         // 뜻: 비어 있으면 애플 번역으로 / 발음(한글): 일본어는 아이폰 내장 읽기로 (더 정확)
         var result: [SmartReply] = []
         for var r in replies.prefix(4) {
             if r.meaning.trimmed.isEmpty {
-                r.meaning = (try? await AppleTranslator.smart.translate(r.text)) ?? ""
+                r.meaning = (try? await meaningTranslator.translate(r.text)) ?? ""
             }
             if their.id == "ja" { r.reading = JapaneseReading.hangul(r.text) }
             if their.id == "ko" { r.reading = "" }
@@ -311,10 +319,10 @@ enum ReplySuggester {
         }
     }
 
-    private static func aiSuggest(heard: String, context: [String], their: Lang, my: Lang, engine: Engine) async throws -> [SmartReply] {
+    private static func aiSuggest(heard: String, heardLang: Lang, context: [String], their: Lang, my: Lang, engine: Engine) async throws -> [SmartReply] {
         var system = """
         You help a \(my.englishName) speaker reply in a face-to-face conversation held in \(their.englishName).
-        The other person just said the user's message. Suggest exactly 4 short, natural replies \
+        The user's message is what was just said (in \(heardLang.englishName)). Suggest exactly 4 short, natural replies \
         (one sentence each) that the user could say back in \(their.englishName).
         Make them different: 1) agree or empathize, 2) keep the conversation going with a question or comment, \
         3) a positive or cheerful reply, 4) a polite, natural short answer. Match the other person's politeness level.
@@ -357,7 +365,7 @@ enum ReplySuggester {
         return []
     }
 
-    private static func onDeviceSuggest(heard: String, context: [String], their: Lang, my: Lang) async throws -> [String] {
+    private static func onDeviceSuggest(heard: String, heardLang: Lang, context: [String], their: Lang, my: Lang) async throws -> [String] {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             let session = LanguageModelSession(instructions: """
@@ -368,7 +376,7 @@ enum ReplySuggester {
                 """)
             var prompt = ""
             if !context.isEmpty { prompt += "Earlier lines:\n" + context.joined(separator: "\n") + "\n\n" }
-            prompt += "The other person just said: \(heard)\n\nSuggest four replies in \(their.englishName)."
+            prompt += "Just said (in \(heardLang.englishName)): \(heard)\n\nSuggest four replies written only in \(their.englishName)."
             let response = try await session.respond(to: prompt, generating: OnDeviceReplies.self)
             let list = response.content.replies.map { $0.trimmed }.filter { !$0.isEmpty }
             if list.isEmpty { throw Failure.message("추천 답변을 만들지 못했습니다.") }

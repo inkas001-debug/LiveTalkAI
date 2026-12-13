@@ -139,6 +139,7 @@ final class AppSettings: ObservableObject {
     /// Smart Talk: 들은 말(왼쪽 언어) → 번역(오른쪽 언어). 추천 답변의 뜻 풀이도 같은 방향
     func syncSmartTranslator() {
         AppleTranslator.smart.setLanguages(source: smartTheirLang.translationCode, target: smartMyLang.translationCode)
+        AppleTranslator.smartReverse.setLanguages(source: smartMyLang.translationCode, target: smartTheirLang.translationCode)
     }
 
     var photoSourceLang: Lang? { photoSourceLangID == "auto" ? nil : Lang.find(photoSourceLangID) }

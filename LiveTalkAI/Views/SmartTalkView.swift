@@ -12,6 +12,8 @@ struct SmartMessage: Identifiable, Codable, Equatable {
     var theirLangID: String
     var myLangID: String
     var hasAudio = false
+    /// 추천 답변 언어 (발음 듣기용)
+    var replyLangID: String?
     var replies: [SmartReply] = []
     /// nil: 만드는 중 / "": 완료 / 그 밖: 안내 문구
     var replyNote: String?
@@ -239,7 +241,8 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
         let their = settings.smartTheirLang
         let my = settings.smartMyLang
         let msg = SmartMessage(original: text, translated: "번역 중…",
-                               theirLangID: their.id, myLangID: my.id, replyNote: nil)
+                               theirLangID: their.id, myLangID: my.id,
+                               replyLangID: ReplySuggester.replyLanguage(their: their, my: my).id, replyNote: nil)
         let id = msg.id
         let context = messages.suffix(3).map { $0.original }
         messages.append(msg)
@@ -249,7 +252,7 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
         }
         Task {
             do {
-                let replies = try await ReplySuggester.suggest(heard: text, context: context, their: their, my: my)
+                let replies = try await ReplySuggester.suggest(heard: text, context: context, heardLang: their, rightLang: my)
                 update(id) {
                     $0.replies = replies
                     $0.replyNote = ""
@@ -278,7 +281,7 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
         let context = messages.prefix { $0.id != id }.suffix(3).map { $0.original }
         Task {
             do {
-                let replies = try await ReplySuggester.suggest(heard: m.original, context: context, their: their, my: my)
+                let replies = try await ReplySuggester.suggest(heard: m.original, context: context, heardLang: their, rightLang: my)
                 update(id) { $0.replies = replies; $0.replyNote = "" }
             } catch {
                 update(id) { $0.replyNote = error.localizedDescription }
@@ -369,6 +372,7 @@ struct SmartTalkView: View {
     @ObservedObject var vm: SmartTalkViewModel
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var translator = AppleTranslator.smart
+    @ObservedObject private var reverseTranslator = AppleTranslator.smartReverse
     @State private var toastText: String?
 
     private let pageBackground = Color(red: 0.965, green: 0.965, blue: 0.98)
@@ -386,6 +390,9 @@ struct SmartTalkView: View {
         .toolbar(.hidden, for: .navigationBar)
         .translationTask(translator.configuration) { session in
             await AppleTranslator.smart.run(session: session)
+        }
+        .translationTask(reverseTranslator.configuration) { session in
+            await AppleTranslator.smartReverse.run(session: session)
         }
         .onAppear { settings.syncSmartTranslator() }
         .onDisappear {
@@ -631,7 +638,8 @@ struct SmartTalkView: View {
                     }
                 } else if !m.replies.isEmpty {
                     ForEach(Array(m.replies.enumerated()), id: \.offset) { i, r in
-                        replyRow(r, number: i + 1, langID: m.theirLangID)
+                        replyRow(r, number: i + 1,
+                                 langID: m.replyLangID ?? ReplySuggester.replyLanguage(their: Lang.find(m.theirLangID), my: Lang.find(m.myLangID)).id)
                     }
                 } else if let note = m.replyNote, !note.isEmpty {
                     HStack(alignment: .top, spacing: 6) {
