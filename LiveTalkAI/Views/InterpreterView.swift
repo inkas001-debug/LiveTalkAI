@@ -95,6 +95,10 @@ final class InterpreterViewModel: ObservableObject {
             Speaker.shared.pauseTarget = streamer
             isRunning = true
             updateHint()
+            if await OfflineStatus.translation(from: settings.theirLang, to: settings.myLang) == .needsDownload {
+                hint = "번역 언어팩이 없습니다. 다운로드 창이 뜨면 '다운로드'를 누르세요. (설정 → 오프라인 준비)"
+                AppleTranslator.forward.requestDownload()
+            }
             UIApplication.shared.isIdleTimerDisabled = true
             observeRouteChanges()
         } catch {

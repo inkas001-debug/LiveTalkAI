@@ -46,6 +46,13 @@ final class AppleTranslator: ObservableObject {
         configuration = same ? nil : TranslationSession.Configuration(source: src, target: tgt)
     }
 
+    /// 번역 세션을 다시 시작 → 언어팩이 없으면 아이폰이 다운로드 창을 띄움
+    func requestDownload() {
+        var c = configuration
+        c?.invalidate()
+        configuration = c
+    }
+
     func translate(_ text: String) async throws -> String {
         let isReady = lock.withLock { ready }
         guard isReady else { throw AppleTranslatorError.notReady }

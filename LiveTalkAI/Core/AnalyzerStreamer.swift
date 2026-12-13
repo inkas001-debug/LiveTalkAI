@@ -112,6 +112,23 @@ final class AnalyzerStreamer: Transcribing {
     private var localeID = ""
     private(set) var isRunning = false
 
+    /// 이 언어의 음성인식 모델이 기기에 설치되어 있는지
+    static func isModelInstalled(_ id: String) async -> Bool? {
+        guard let locale = try? await resolveLocale(id) else { return nil }   // nil = 지원 안 함
+        let installed = await SpeechTranscriber.installedLocales
+        return installed.contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) }
+    }
+
+    /// 음성인식 모델 내려받기
+    static func downloadModel(_ id: String) async throws {
+        let locale = try await resolveLocale(id)
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                                            reportingOptions: [], attributeOptions: [])
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await request.downloadAndInstall()
+        }
+    }
+
     static func resolveLocale(_ id: String) async throws -> Locale {
         let wanted = Locale(identifier: id)
         let supported = await SpeechTranscriber.supportedLocales

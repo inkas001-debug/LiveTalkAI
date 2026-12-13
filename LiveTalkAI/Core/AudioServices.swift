@@ -414,6 +414,17 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         synth.stopSpeaking(at: .immediate)
     }
 
+    /// 설정의 '들어보기': 무음 스위치가 켜져 있어도 들리도록 재생 전용으로 잠깐 전환
+    func preview(_ text: String, lang: String, rate: Float) {
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playAndRecord {
+            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try? session.setActive(true)
+        }
+        stop()
+        speak(text, lang: lang, rate: rate)
+    }
+
     // MARK: 목소리 고르기
 
     /// 그 언어의 목소리 목록 (좋은 품질 순)
