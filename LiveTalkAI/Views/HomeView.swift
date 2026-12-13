@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import UIKit
 import SafariServices
 
@@ -6,6 +7,7 @@ import SafariServices
 struct HomeView: View {
     @EnvironmentObject var settings: AppSettings
     @StateObject private var interpreter = InterpreterViewModel()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var webURL: ExternalAIBar.IdentifiableURL?
 
     enum Route: Hashable {
@@ -42,6 +44,14 @@ struct HomeView: View {
             }
         }
         .tint(Color.purple)
+        // 앱을 닫거나 홈 화면으로 나가면 마이크·읽기 모두 끔
+        .onChange(of: scenePhase) {
+            if scenePhase == .background {
+                interpreter.stop()
+                Speaker.shared.stop()
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
         .sheet(item: $webURL) { item in
             SafariView(url: item.url).ignoresSafeArea()
         }
