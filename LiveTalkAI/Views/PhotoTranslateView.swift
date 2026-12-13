@@ -82,7 +82,11 @@ final class PhotoTranslateViewModel: ObservableObject {
             update(id) { $0.status = "이미 \(target.name)입니다. 번역할 언어를 바꿔 보세요." }
             return
         }
-        await AppleTranslator.photo.ensurePhotoLanguages(source: source.translationCode, target: target.translationCode)
+        let appleReady = await AppleTranslator.photo.ensurePhotoLanguages(source: source.translationCode, target: target.translationCode)
+        if !appleReady && TranslationService.activeAIEngine == nil {
+            update(id) { $0.status = "\(source.name) → \(target.name) 언어팩이 없습니다. 아이폰 설정 → 앱 → 번역에서 내려받거나 AI 번역을 켜세요." }
+            return
+        }
         var failed = 0, tried = 0
         for b in page.blocks {
             // 글자가 거의 없거나 이미 번역할 언어인 줄은 그대로 둠
@@ -90,7 +94,7 @@ final class PhotoTranslateViewModel: ObservableObject {
             if let own = LanguageDetect.detect(b.text, minConfidence: 0.8), own.id == target.id { continue }
             tried += 1
             do {
-                let t = try await TranslationService.translatePhoto(b.text, source: source, target: target)
+                let t = try await TranslationService.translatePhoto(b.text, source: source, target: target, appleReady: appleReady)
                 update(id) { p in
                     if let i = p.blocks.firstIndex(where: { $0.id == b.id }) { p.blocks[i].translated = t }
                 }

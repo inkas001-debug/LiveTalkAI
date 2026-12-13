@@ -29,6 +29,7 @@ final class AppleTranslator: ObservableObject {
     private var jobs: [Job] = []
     private var signal: AsyncStream<Void>.Continuation?
     private var ready = false
+    private var sessionPrepared = true
 
     func setLanguages(source: String, target: String) {
         let src = Locale.Language(identifier: source)
@@ -55,14 +56,46 @@ final class AppleTranslator: ObservableObject {
         configuration = c
     }
 
-    /// 사진 번역: 언어가 바뀌었으면 세션을 바꾸고 잠깐 기다림
-    func ensurePhotoLanguages(source: String, target: String) async {
+    /// 사진 번역: 언어팩 안내는 언어 쌍마다 한 번만 띄움 (앱을 켜 있는 동안)
+    private static var askedPairs = Set<String>()
+    private static let askLock = NSLock()
+
+    /// 사진 번역: 언어팩이 준비됐으면 세션을 그 언어로 바꾸고 true.
+    /// 언어팩이 없으면 처음 한 번만 다운로드 안내를 띄우고, 그 뒤로는 안내 없이 false.
+    @discardableResult
+    func ensurePhotoLanguages(source: String, target: String, mayAsk: Bool = true) async -> Bool {
+        if source == target { return false }
+        let status = await LanguageAvailability().status(
+            from: Locale.Language(identifier: source),
+            to: Locale.Language(identifier: target))
+        switch status {
+        case .installed:
+            // 예전에 안내를 취소했던 세션이면, 언어팩을 받은 뒤 새 세션으로 다시 시작
+            let stale: Bool = lock.withLock { !sessionPrepared }
+            if stale {
+                await MainActor.run {
+                    let src = Locale.Language(identifier: source), tgt = Locale.Language(identifier: target)
+                    if let c = configuration, c.source == src, c.target == tgt { requestDownload() }
+                }
+            }
+        case .supported:
+            let key = "\(source)>\(target)"
+            let first: Bool = Self.askLock.withLock {
+                guard mayAsk, !Self.askedPairs.contains(key) else { return false }
+                Self.askedPairs.insert(key)
+                return true
+            }
+            guard first else { return false }
+        default:
+            return false
+        }
         let changed: Bool = await MainActor.run {
             let before = configuration
             setPhotoLanguages(source: source, target: target)
             return before?.source != configuration?.source || before?.target != configuration?.target
         }
         if changed { try? await Task.sleep(nanoseconds: 700_000_000) }
+        return true
     }
 
     func translate(_ text: String) async throws -> String {
@@ -84,11 +117,17 @@ final class AppleTranslator: ObservableObject {
     func run(session: TranslationSession) async {
         let (stream, cont) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         lock.withLock { signal = cont }
-        // 처음 쓰는 언어면 다운로드 안내가 뜸
-        try? await session.prepareTranslation()
+        // 처음 쓰는 언어면 다운로드 안내가 뜸 (취소하면 이 세션에서는 다시 묻지 않음)
+        var prepared = true
+        do { try await session.prepareTranslation() } catch { prepared = false }
+        lock.withLock { sessionPrepared = prepared }
         cont.yield()
         for await _ in stream {
             while let job = nextJob() {
+                if !prepared {
+                    job.cont.resume(throwing: AppleTranslatorError.notReady)
+                    continue
+                }
                 do {
                     let r = try await session.translate(job.text)
                     job.cont.resume(returning: r.targetText)
@@ -160,7 +199,7 @@ enum TranslationService {
     }
 
     /// 사진 번역: 원문 언어(nil 이면 자동 감지) → 고른 언어
-    static func translatePhoto(_ text: String, source: Lang?, target: Lang, allowAI: Bool = true) async throws -> String {
+    static func translatePhoto(_ text: String, source: Lang?, target: Lang, allowAI: Bool = true, appleReady: Bool = true) async throws -> String {
         if let source, source.id == target.id { return text }
         if allowAI, let engine = activeAIEngine {
             do {
@@ -170,7 +209,7 @@ enum TranslationService {
             }
         }
         // 애플 번역은 원문 언어를 꼭 지정 (자동 감지 창이 뜨지 않게)
-        guard source != nil else { throw AppleTranslatorError.notReady }
+        guard source != nil, appleReady else { throw AppleTranslatorError.notReady }
         return try await AppleTranslator.photo.translate(text)
     }
 

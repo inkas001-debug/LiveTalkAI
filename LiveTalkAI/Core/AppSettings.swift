@@ -136,10 +136,13 @@ final class AppSettings: ObservableObject {
     var photoTargetLang: Lang { Lang.find(photoTargetLangID) }
 
     func syncPhotoTranslator() {
-        // 자동 감지일 때는 마지막으로 알아낸 언어(없으면 영어)로 준비해 둠
+        // 언어를 직접 골랐으면 그 언어로 준비 (언어팩 안내는 한 번만).
+        // 자동 감지일 때는 언어팩이 이미 있을 때만 미리 준비하고, 안내는 띄우지 않음.
+        let target = photoTargetLang.translationCode
+        let chosen = photoSourceLang?.translationCode
         let current = AppleTranslator.photo.configuration?.source?.minimalIdentifier
-        let source = photoSourceLang?.translationCode ?? current ?? "en"
-        AppleTranslator.photo.setPhotoLanguages(source: source, target: photoTargetLang.translationCode)
+        let source = chosen ?? current ?? "en"
+        Task { await AppleTranslator.photo.ensurePhotoLanguages(source: source, target: target, mayAsk: chosen != nil) }
     }
 
     // MARK: 모델 이름

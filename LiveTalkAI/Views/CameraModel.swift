@@ -105,9 +105,13 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
                 if s.photoSourceLang == nil, let source, s.photoDetectedLangID != source.id {
                     s.photoDetectedLangID = source.id
                 }
+                var ready = false
                 if let source, source.id != target.id {
-                    await AppleTranslator.photo.ensurePhotoLanguages(source: source.translationCode,
-                                                                     target: target.translationCode)
+                    // 언어팩 안내는 언어 쌍마다 한 번만, 없으면 이번 화면은 번역하지 않음
+                    ready = await AppleTranslator.photo.ensurePhotoLanguages(source: source.translationCode,
+                                                                             target: target.translationCode)
+                }
+                if let source, ready {
                     // 번역은 무료 애플 번역만 (실시간이라 AI 요금이 들지 않게)
                     for i in blocks.indices.prefix(10) {
                         let key = blocks[i].text
