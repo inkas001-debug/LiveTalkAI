@@ -28,6 +28,8 @@ final class ConversationViewModel: ObservableObject {
     @Published var speakingID: UUID?
     @Published var errorMessage: String?
     @Published var missingPackFor: Side?
+    /// 말소리 크기 느낌 (0~1, 물결 애니메이션용)
+    @Published var voiceLevel: Double = 0
     // 지우기 모드
     @Published var selecting = false
     @Published var selected: Set<UUID> = []
@@ -182,6 +184,7 @@ final class ConversationViewModel: ObservableObject {
         if !live.isEmpty {
             heardSomething = true
             lastActivity = Date()
+            voiceLevel = 1
         }
     }
 
@@ -199,6 +202,7 @@ final class ConversationViewModel: ObservableObject {
         silenceTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.listening != nil else { return }
+                self.voiceLevel = max(0, self.voiceLevel - 0.12)
                 let idle = Date().timeIntervalSince(self.lastActivity)
                 if self.heardSomething && idle > 1.5 {
                     self.finishListening()
@@ -251,7 +255,8 @@ final class ConversationViewModel: ObservableObject {
         try? Self.configureSpeakerSession()
         Speaker.shared.stop()
         try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
-        Speaker.shared.enqueue(text, lang: lang, baseRate: settings.speechRate, id: id)
+        // 대화 번역은 빨리 읽기 없이 설정 속도 그대로
+        Speaker.shared.enqueue(text, lang: lang, baseRate: settings.speechRate, id: id, adaptive: false)
     }
 
     func replay(_ m: ConvMessage) {
@@ -549,7 +554,9 @@ struct ConversationView: View {
 
     @ViewBuilder
     private var bottomBar: some View {
-        if vm.selecting {
+        if let side = vm.listening {
+            listeningPanel(side)
+        } else if vm.selecting {
             HStack {
                 Button { vm.endSelecting() } label: {
                     Label("나가기", systemImage: "arrowshape.turn.up.left")
@@ -589,6 +596,29 @@ struct ConversationView: View {
         }
     }
 
+    /// 듣는 중: "말하세요: 한국어" + 물결 + "말하기 중지 클릭" (누르면 끝)
+    private func listeningPanel(_ side: ConversationViewModel.Side) -> some View {
+        let lang = side == .mine ? settings.convMyLang : settings.convTheirLang
+        return VStack(spacing: 18) {
+            Text("말하세요: \(lang.name)")
+                .font(.title3)
+                .foregroundStyle(Color.primary)
+            VoiceWaves(level: vm.voiceLevel)
+                .frame(height: 56)
+                .padding(.horizontal, 30)
+            Text("말하기 중지 클릭")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 24)
+        .padding(.bottom, 26)
+        .background(Color(.secondarySystemBackground).ignoresSafeArea(edges: .bottom))
+        .contentShape(Rectangle())
+        .onTapGesture { vm.finishListening() }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
     private func micButton(_ side: ConversationViewModel.Side, name: String) -> some View {
         let active = vm.listening == side
         return Button {
@@ -604,5 +634,40 @@ struct ConversationView: View {
             .frame(height: 66)
             .background(RoundedRectangle(cornerRadius: 24).fill(active ? Color.red : Color.black))
         }
+    }
+}
+
+// MARK: - 듣는 중 물결 애니메이션
+
+struct VoiceWaves: View {
+    /// 0~1: 말소리가 있을수록 크게 출렁임
+    var level: Double
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { context, size in
+                let mid = size.height / 2
+                let amp = size.height * (0.12 + 0.36 * level)
+                let waves: [(speed: Double, freq: Double, alpha: Double, width: CGFloat)] = [
+                    (2.2, 2.0, 1.0, 2.2), (1.6, 2.6, 0.55, 1.6), (2.8, 1.5, 0.35, 1.4)
+                ]
+                for (i, w) in waves.enumerated() {
+                    var path = Path()
+                    let steps = 80
+                    for s in 0...steps {
+                        let x = size.width * CGFloat(s) / CGFloat(steps)
+                        let p = Double(s) / Double(steps)
+                        // 양 끝은 잔잔하게, 가운데는 크게
+                        let envelope = sin(Double.pi * p)
+                        let y = mid + CGFloat(sin(p * Double.pi * 2 * w.freq + t * w.speed + Double(i))
+                                              * envelope) * amp
+                        if s == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+                    }
+                    context.stroke(path, with: .color(Color.purple.opacity(w.alpha)), lineWidth: w.width)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: level)
     }
 }

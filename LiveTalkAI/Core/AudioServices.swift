@@ -426,6 +426,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         let text: String
         let lang: String
         let baseRate: Float
+        let adaptive: Bool
         let onSkip: (() -> Void)?
     }
 
@@ -444,10 +445,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     /// 기다리는 줄이 이보다 많으면 가장 오래된 줄을 건너뜀 (3줄 이상 밀리면)
     private let maxWaiting = 2
 
-    func enqueue(_ text: String, lang: String, baseRate: Float, id: UUID? = nil, onSkip: (() -> Void)? = nil) {
+    /// adaptive: 긴 문장·밀린 줄을 빠르게 읽기 (동시통역용). 대화 번역은 false
+    func enqueue(_ text: String, lang: String, baseRate: Float, id: UUID? = nil,
+                 adaptive: Bool = true, onSkip: (() -> Void)? = nil) {
         let clean = text.trimmed
         guard !clean.isEmpty else { return }
-        queue.append(QueueItem(id: id, text: clean, lang: lang, baseRate: baseRate, onSkip: onSkip))
+        queue.append(QueueItem(id: id, text: clean, lang: lang, baseRate: baseRate, adaptive: adaptive, onSkip: onSkip))
         while queue.count > maxWaiting {
             let dropped = queue.removeFirst()
             dropped.onSkip?()
@@ -467,9 +470,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         speakingLine = item.id
         // 속도 = 설정 속도 × 문장 길이 보정 × 밀린 줄 보정 (최대 +25%)
         var factor: Float = 1
-        let length = item.text.count
+        let length = item.adaptive ? item.text.count : 0
         if length > 80 { factor *= 1.2 } else if length > 40 { factor *= 1.1 }
-        if !queue.isEmpty { factor *= 1.10 }
+        if item.adaptive && !queue.isEmpty { factor *= 1.10 }
         factor = min(factor, 1.25)
         let u = AVSpeechUtterance(string: item.text)
         u.voice = Speaker.voice(for: item.lang)
