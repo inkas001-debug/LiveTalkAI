@@ -26,6 +26,13 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: 상대방의 말과 내 말을 듣고 통역하기 위해 마이크를 사용합니다.
         NSSpeechRecognitionUsageDescription: 들은 말을 글자로 바꿔 번역하기 위해 음성인식을 사용합니다.
@@ -36,7 +43,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.inkas001.livetalkai
         PRODUCT_NAME: LiveTalkAI
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO

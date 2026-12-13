@@ -236,7 +236,7 @@ struct PhotoTranslateView: View {
     private var liveCameraView: some View {
         GeometryReader { geo in
             ZStack {
-                CameraPreview(session: camera.session)
+                CameraPreview(session: camera.session, angle: camera.rotationAngle)
                 if camera.liveEnabled {
                     let frame = TextScanner.displayFrame(imageSize: camera.liveImageSize, in: geo.size, fill: true)
                     ForEach(camera.liveBlocks) { b in
@@ -254,8 +254,15 @@ struct PhotoTranslateView: View {
                         .padding()
                 }
             }
+            .onChange(of: geo.size) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { camera.updateRotation() }
+            }
         }
         .ignoresSafeArea()
+        .onAppear { camera.updateRotation() }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { camera.updateRotation() }
+        }
     }
 
     // MARK: 찍은 사진·고른 사진 결과

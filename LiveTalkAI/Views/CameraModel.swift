@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVFoundation
 import CoreImage
 
@@ -41,6 +42,33 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         }
     }
 
+    /// 화면 방향에 맞춰 카메라 영상 회전 (뒤 카메라 기준 각도)
+    @Published var rotationAngle: CGFloat = 90
+
+    @MainActor
+    func updateRotation() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let angle: CGFloat
+        switch scene?.effectiveGeometry.interfaceOrientation ?? .portrait {
+        case .landscapeRight: angle = 0
+        case .landscapeLeft: angle = 180
+        case .portraitUpsideDown: angle = 270
+        default: angle = 90
+        }
+        guard angle != rotationAngle else { return }
+        rotationAngle = angle
+        liveBlocks = []
+        queue.async { self.applyRotation(angle) }
+    }
+
+    private func applyRotation(_ angle: CGFloat) {
+        for output in session.outputs {
+            if let c = output.connection(with: .video), c.isVideoRotationAngleSupported(angle) {
+                c.videoRotationAngle = angle
+            }
+        }
+    }
+
     func clearCache() {
         cache.removeAll()
         liveBlocks = []
@@ -66,8 +94,9 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         output.alwaysDiscardsLateVideoFrames = true
         output.setSampleBufferDelegate(self, queue: queue)
         if session.canAddOutput(output) { session.addOutput(output) }
-        if let c = output.connection(with: .video), c.isVideoRotationAngleSupported(90) {
-            c.videoRotationAngle = 90
+        let angle = rotationAngle
+        if let c = output.connection(with: .video), c.isVideoRotationAngleSupported(angle) {
+            c.videoRotationAngle = angle
         }
         session.commitConfiguration()
         configured = true
@@ -79,11 +108,10 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         lock.withLock { latest = pb }
     }
 
-    /// 지금 화면(세로 방향)
+    /// 지금 화면 (영상은 이미 화면 방향으로 회전되어 들어옴)
     func currentFrame() -> CGImage? {
         guard let pb = lock.withLock({ latest }) else { return nil }
-        var ci = CIImage(cvPixelBuffer: pb)
-        if CVPixelBufferGetWidth(pb) > CVPixelBufferGetHeight(pb) { ci = ci.oriented(.right) }
+        let ci = CIImage(cvPixelBuffer: pb)
         return context.createCGImage(ci, from: ci.extent)
     }
 
@@ -136,6 +164,7 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
 /// 카메라 미리보기 화면
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
+    var angle: CGFloat = 90
 
     final class PreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
@@ -149,5 +178,9 @@ struct CameraPreview: UIViewRepresentable {
         return v
     }
 
-    func updateUIView(_ uiView: PreviewView, context: Context) {}
+    func updateUIView(_ uiView: PreviewView, context: Context) {
+        if let c = uiView.previewLayer.connection, c.isVideoRotationAngleSupported(angle), c.videoRotationAngle != angle {
+            c.videoRotationAngle = angle
+        }
+    }
 }

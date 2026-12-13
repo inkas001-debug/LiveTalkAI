@@ -509,6 +509,8 @@ struct ConversationView: View {
                     }
                     Color.clear.frame(height: 4).id("end")
                 }
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
             }

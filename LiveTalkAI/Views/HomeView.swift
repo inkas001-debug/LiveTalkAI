@@ -16,7 +16,8 @@ struct HomeView: View {
         case interpreter, conversation, smartTalk, photo, settings
     }
 
-    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+    /// 세로 폰은 2칸, 가로·태블릿은 화면 폭에 맞게 3~4칸
+    private let columns = [GridItem(.adaptive(minimum: 160, maximum: 260), spacing: 14)]
 
     var body: some View {
         NavigationStack {

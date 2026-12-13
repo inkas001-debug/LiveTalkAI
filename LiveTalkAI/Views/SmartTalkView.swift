@@ -546,6 +546,8 @@ struct SmartTalkView: View {
                     if vm.listening { liveBubble.id("live") }
                     Color.clear.frame(height: 4).id("end")
                 }
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
             }

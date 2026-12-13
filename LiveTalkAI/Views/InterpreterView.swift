@@ -472,13 +472,28 @@ struct InterpreterView: View {
 
     var body: some View {
         GeometryReader { geo in
-            VStack(spacing: 0) {
-                pane(original: true)
-                    .frame(height: geo.size.height * 0.47)
-                glowDivider
-                pane(original: false)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(translationFill)
+            Group {
+                if geo.size.width > geo.size.height {
+                    // 가로 화면: 왼쪽 원문 / 오른쪽 번역
+                    HStack(spacing: 0) {
+                        pane(original: true)
+                            .frame(width: geo.size.width * 0.5)
+                        sideDivider
+                        pane(original: false)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(translationFill)
+                    }
+                } else {
+                    // 세로 화면: 위 원문 / 아래 번역
+                    VStack(spacing: 0) {
+                        pane(original: true)
+                            .frame(height: geo.size.height * 0.47)
+                        glowDivider
+                        pane(original: false)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(translationFill)
+                    }
+                }
             }
             // 가운데(자막)를 누르면 위·아래 숨김, 맨 위나 맨 아래를 누르면 다시 나타남
             .simultaneousGesture(
@@ -712,6 +727,17 @@ struct InterpreterView: View {
     private func color(for line: InterpreterViewModel.Line, isCurrent: Bool) -> Color {
         if line.failed { return Color.red }
         return isCurrent ? Color.primary : Color(.systemGray)
+    }
+
+    /// 가로 화면용 세로 구분선
+    private var sideDivider: some View {
+        Capsule()
+            .fill(Color.purple.opacity(vm.isRunning ? 0.55 : 0.3))
+            .frame(width: 4)
+            .blur(radius: 2)
+            .mask(LinearGradient(colors: [.clear, .white, .white, .clear], startPoint: .top, endPoint: .bottom))
+            .frame(width: 8)
+            .animation(.easeInOut(duration: 0.4), value: vm.isRunning)
     }
 
     private var glowDivider: some View {
