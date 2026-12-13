@@ -54,13 +54,8 @@ struct HomeView: View {
         .tint(Color.purple)
         // 앱을 닫거나 홈 화면으로 나가면 마이크·읽기 모두 끔
         .onChange(of: scenePhase) {
-            if scenePhase == .background {
-                interpreter.stop()
-                conversation.cancelListening()
-                smartTalk.cancelListening()
-                smartTalk.stopPlayback()
-                Speaker.shared.stop()
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            if scenePhase == .background || scenePhase == .inactive {
+                if scenePhase == .background { releaseAudio() }
             }
         }
         .sheet(item: $webURL) { item in
@@ -68,8 +63,21 @@ struct HomeView: View {
         }
     }
 
+    /// 마이크·스피커를 모두 놓아서 다른 앱(Gemini 음성 모드 등)이 바로 쓸 수 있게 함
+    private func releaseAudio() {
+        interpreter.stop()
+        conversation.cancelListening()
+        smartTalk.cancelListening()
+        smartTalk.stopPlayback()
+        Speaker.shared.stop()
+        let s = AVAudioSession.sharedInstance()
+        try? s.overrideOutputAudioPort(.none)
+        try? s.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
     /// 1) 앱 전용 주소  2) 유니버설 링크  3) 앱이 없으면 앱 안 웹
     private func openChatApp(_ app: ChatApp) {
+        releaseAudio()
         Task { @MainActor in
             for scheme in app.appSchemes {
                 if let url = URL(string: scheme), await UIApplication.shared.open(url) { return }
