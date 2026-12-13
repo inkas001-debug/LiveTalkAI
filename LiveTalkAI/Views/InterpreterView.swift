@@ -105,7 +105,7 @@ final class InterpreterViewModel: ObservableObject {
 
     /// 새 엔진(iOS 26)을 먼저 쓰고, 안 되면 기존 엔진으로
     private func startRecognizer() async throws {
-        if settings.useNewRecognizer, let modern = modernStreamer {
+        if let modern = modernStreamer {
             streamer = modern
             streamer.tag = 0
             hint = "음성인식 준비 중… (처음에는 언어 모델을 내려받아 조금 걸립니다)"
@@ -120,8 +120,8 @@ final class InterpreterViewModel: ObservableObject {
         }
         streamer = legacyStreamer
         streamer.tag = 0
-        streamer.silenceInterval = settings.silenceSeconds
-        try await legacyStreamer.start(localeID: sourceLang.speechLocale, onDevice: settings.onDeviceSpeech)
+        streamer.silenceInterval = 0.9
+        try await legacyStreamer.start(localeID: sourceLang.speechLocale, onDevice: false)
     }
 
     func stop() {
@@ -212,7 +212,7 @@ final class InterpreterViewModel: ObservableObject {
             pendingPartial = nil
             return
         }
-        guard settings.livePartial, settings.theirLangID != settings.myLangID else { return }
+        guard settings.theirLangID != settings.myLangID else { return }
         pendingPartial = text
         guard !partialInFlight else { return }
         partialInFlight = true
