@@ -600,10 +600,10 @@ struct SmartTalkView: View {
     private func bubble(_ m: SmartMessage) -> some View {
         let playing = vm.playingID == m.id
         return VStack(alignment: .leading, spacing: 8) {
-            Text(m.original).font(.system(size: 14))
+            Text(m.original).font(.system(size: 16))
             Divider()
             Text(m.translated)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(m.translated.hasPrefix("⚠️") ? Color.red : Color.primary)
             if m.hasAudio {
                 Button { vm.playRecording(m) } label: {
@@ -613,7 +613,7 @@ struct SmartTalkView: View {
                         Image(systemName: "waveform")
                             .font(.system(size: 14))
                             .symbolEffect(.variableColor.iterative, isActive: playing)
-                        Text("녹음 듣기").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("녹음 듣기").font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     .foregroundStyle(playing ? Color.purple : Color.primary.opacity(0.8))
                 }
@@ -639,7 +639,7 @@ struct SmartTalkView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "text.bubble").font(.system(size: 11))
                     Text(m.replies.isEmpty ? "추천 답변" : "추천 답변 \(m.replies.count)개")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                     if m.id != vm.messages.last?.id {
                         Image(systemName: open ? "chevron.up" : "chevron.right").font(.system(size: 9))
                     }
@@ -680,15 +680,15 @@ struct SmartTalkView: View {
         let speaking = vm.speakingReply == r.text
         return HStack(alignment: .top, spacing: 8) {
             Text("\(number).")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.purple)
             VStack(alignment: .leading, spacing: 2) {
-                Text(r.text).font(.system(size: 13.5)).fixedSize(horizontal: false, vertical: true)
+                Text(r.text).font(.system(size: 15)).fixedSize(horizontal: false, vertical: true)
                 if !r.meaning.isEmpty {
-                    Text(r.meaning).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Text(r.meaning).font(.system(size: 13)).foregroundStyle(.secondary)
                 }
                 if !r.reading.isEmpty {
-                    Text(r.reading).font(.system(size: 11.5)).foregroundStyle(Color.purple.opacity(0.85))
+                    Text(r.reading).font(.system(size: 13)).foregroundStyle(Color.purple.opacity(0.85))
                 }
             }
             Spacer(minLength: 4)
@@ -716,7 +716,7 @@ struct SmartTalkView: View {
         HStack(spacing: 8) {
             ProgressView()
             Text(vm.livePartial.isEmpty ? "듣는 중…" : vm.livePartial)
-                .font(.system(size: 14))
+                .font(.system(size: 16))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
