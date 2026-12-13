@@ -53,6 +53,16 @@ final class AppleTranslator: ObservableObject {
         configuration = c
     }
 
+    /// 사진 번역: 언어가 바뀌었으면 세션을 바꾸고 잠깐 기다림
+    func ensurePhotoLanguages(source: String, target: String) async {
+        let changed: Bool = await MainActor.run {
+            let before = configuration
+            setPhotoLanguages(source: source, target: target)
+            return before?.source != configuration?.source || before?.target != configuration?.target
+        }
+        if changed { try? await Task.sleep(nanoseconds: 700_000_000) }
+    }
+
     func translate(_ text: String) async throws -> String {
         let isReady = lock.withLock { ready }
         guard isReady else { throw AppleTranslatorError.notReady }
@@ -157,6 +167,8 @@ enum TranslationService {
                 // AI 실패 시 애플 번역으로
             }
         }
+        // 애플 번역은 원문 언어를 꼭 지정 (자동 감지 창이 뜨지 않게)
+        guard source != nil else { throw AppleTranslatorError.notReady }
         return try await AppleTranslator.photo.translate(text)
     }
 

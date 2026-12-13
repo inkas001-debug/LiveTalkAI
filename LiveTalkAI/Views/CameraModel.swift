@@ -96,15 +96,27 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
                 guard liveEnabled, let cg = currentFrame() else { continue }
                 let size = CGSize(width: cg.width, height: cg.height)
                 var blocks = await TextScanner.blocks(in: cg, fast: true)
+                    .filter { LanguageDetect.letterCount($0.text) >= 2 }
                 let s = AppSettings.shared
-                // 번역은 무료 애플 번역만 (실시간이라 AI 요금이 들지 않게)
-                for i in blocks.indices.prefix(10) {
-                    let key = blocks[i].text
-                    if cache[key] == nil {
-                        cache[key] = try? await TranslationService.translatePhoto(
-                            key, source: s.photoSourceLang, target: s.photoTargetLang, allowAI: false)
+                let target = s.photoTargetLang
+                // 원문 언어: 직접 고른 언어, 또는 화면 글자로 알아냄 (모르면 이번엔 건너뜀)
+                let source = s.photoSourceLang
+                    ?? LanguageDetect.detect(blocks.map { $0.text }.joined(separator: " "), minConfidence: 0.6)
+                if let source, source.id != target.id {
+                    await AppleTranslator.photo.ensurePhotoLanguages(source: source.translationCode,
+                                                                     target: target.translationCode)
+                    // 번역은 무료 애플 번역만 (실시간이라 AI 요금이 들지 않게)
+                    for i in blocks.indices.prefix(10) {
+                        let key = blocks[i].text
+                        if let own = LanguageDetect.detect(key, minConfidence: 0.8), own.id == target.id { continue }
+                        if cache[key] == nil {
+                            cache[key] = try? await TranslationService.translatePhoto(
+                                key, source: source, target: target, allowAI: false)
+                        }
+                        blocks[i].translated = cache[key]
                     }
-                    blocks[i].translated = cache[key]
+                } else {
+                    blocks = []
                 }
                 if Task.isCancelled { break }
                 liveImageSize = size

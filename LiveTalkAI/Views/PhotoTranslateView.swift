@@ -64,12 +64,32 @@ final class PhotoTranslateViewModel: ObservableObject {
     }
 
     private func translate(_ id: UUID) async {
-        guard let page = pages.first(where: { $0.id == id }) else { return }
+        guard let page = pages.first(where: { $0.id == id }), !page.blocks.isEmpty else { return }
         let s = AppSettings.shared
-        var failed = 0
+        let target = s.photoTargetLang
+        // 원문 언어: 직접 고른 언어, 또는 사진 전체 글자로 알아냄
+        let source: Lang
+        if let chosen = s.photoSourceLang {
+            source = chosen
+        } else if let found = LanguageDetect.detect(page.blocks.map { $0.text }.joined(separator: " ")) {
+            source = found
+        } else {
+            update(id) { $0.status = "글자의 언어를 알아볼 수 없습니다. 아래에서 '사진 속 언어'를 직접 고르세요." }
+            return
+        }
+        if source.id == target.id {
+            update(id) { $0.status = "이미 \(target.name)입니다. 번역할 언어를 바꿔 보세요." }
+            return
+        }
+        await AppleTranslator.photo.ensurePhotoLanguages(source: source.translationCode, target: target.translationCode)
+        var failed = 0, tried = 0
         for b in page.blocks {
+            // 글자가 거의 없거나 이미 번역할 언어인 줄은 그대로 둠
+            if LanguageDetect.letterCount(b.text) < 2 { continue }
+            if let own = LanguageDetect.detect(b.text, minConfidence: 0.8), own.id == target.id { continue }
+            tried += 1
             do {
-                let t = try await TranslationService.translatePhoto(b.text, source: s.photoSourceLang, target: s.photoTargetLang)
+                let t = try await TranslationService.translatePhoto(b.text, source: source, target: target)
                 update(id) { p in
                     if let i = p.blocks.firstIndex(where: { $0.id == b.id }) { p.blocks[i].translated = t }
                 }
@@ -77,10 +97,12 @@ final class PhotoTranslateViewModel: ObservableObject {
                 failed += 1
             }
         }
-        let allFailed = failed > 0 && failed == page.blocks.count
+        let allFailed = tried > 0 && failed == tried
+        let detected = s.photoSourceLang == nil
         update(id) {
-            if $0.blocks.isEmpty { return }
-            $0.status = allFailed ? "번역하지 못했습니다. 언어팩이 있는지 확인하세요." : ""
+            $0.status = allFailed
+                ? "번역하지 못했습니다. \(source.name) → \(target.name) 언어팩이 있는지 확인하세요."
+                : (detected ? "" : "")
         }
     }
 
