@@ -141,10 +141,11 @@ struct SettingsView: View {
                 ForEach(MicMode.allCases) { m in Text(m.title).tag(m) }
             }
             Toggle("읽어 주는 동안 듣기 멈춤", isOn: $settings.pauseWhileSpeaking)
+            Toggle("긴 문장 빨리 나누기 (영어)", isOn: $settings.smartSplit)
         } header: {
             Text("듣기")
         } footer: {
-            Text("이어폰 없이 스피커로 번역을 들을 때만 '듣기 멈춤'을 켜세요. 번역 음성이 다시 마이크로 들어가는 것을 막습니다.")
+            Text("이어폰 없이 스피커로 번역을 들을 때만 '듣기 멈춤'을 켜세요. '긴 문장 빨리 나누기'는 영어를 들을 때 쉼표나 and/but/so처럼 뜻이 끊기지 않는 곳에서 먼저 번역해 음성이 덜 밀리게 합니다(문장이 쪼개져 번역이 조금 어색해질 수 있음). 번역 음성은 긴 문장·밀린 줄일수록 자동으로 조금 빠르게 읽고(최대 +25%), 3줄 이상 밀리면 오래된 줄은 건너뜁니다(⏭ 표시, 자막은 남음).")
         }
     }
 

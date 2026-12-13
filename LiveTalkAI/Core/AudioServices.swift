@@ -133,6 +133,7 @@ final class SpeechStreamer {
     var maxSegmentChars = 140
     /// 지금 듣는 말의 표시 (0: 상대, 1: 나)
     var tag = 0
+    var smartSplit = false   // 예전 엔진에서는 사용 안 함
 
     private struct Pending {
         var text: String
@@ -411,7 +412,58 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
+        queue.removeAll()
+        queueActive = false
         synth.stopSpeaking(at: .immediate)
+    }
+
+    // MARK: 통역용 읽기 대기줄 (긴 문장·밀린 줄은 빠르게, 너무 밀리면 오래된 줄 건너뛰기)
+
+    private struct QueueItem {
+        let text: String
+        let lang: String
+        let baseRate: Float
+        let onSkip: (() -> Void)?
+    }
+
+    private var queue: [QueueItem] = []
+    private var queueActive = false
+    /// 기다리는 줄이 이보다 많으면 가장 오래된 줄을 건너뜀 (3줄 이상 밀리면)
+    private let maxWaiting = 2
+
+    func enqueue(_ text: String, lang: String, baseRate: Float, onSkip: (() -> Void)? = nil) {
+        let clean = text.trimmed
+        guard !clean.isEmpty else { return }
+        queue.append(QueueItem(text: clean, lang: lang, baseRate: baseRate, onSkip: onSkip))
+        while queue.count > maxWaiting {
+            let dropped = queue.removeFirst()
+            dropped.onSkip?()
+        }
+        if !queueActive && !synth.isSpeaking {
+            speakNextFromQueue()
+        }
+    }
+
+    private func speakNextFromQueue() {
+        guard !queue.isEmpty else {
+            queueActive = false
+            return
+        }
+        let item = queue.removeFirst()
+        queueActive = true
+        // 속도 = 설정 속도 × 문장 길이 보정 × 밀린 줄 보정 (최대 +25%)
+        var factor: Float = 1
+        let length = item.text.count
+        if length > 80 { factor *= 1.2 } else if length > 40 { factor *= 1.1 }
+        if !queue.isEmpty { factor *= 1.15 }
+        factor = min(factor, 1.25)
+        let u = AVSpeechUtterance(string: item.text)
+        u.voice = Speaker.voice(for: item.lang)
+        u.pitchMultiplier = AppSettings.shared.speechPitch
+        u.postUtteranceDelay = 0.05
+        u.rate = max(AVSpeechUtteranceMinimumSpeechRate,
+                     min(AVSpeechUtteranceMaximumSpeechRate, item.baseRate * factor))
+        synth.speak(u)
     }
 
     /// 설정의 '들어보기': 무음 스위치가 켜져 있어도 들리도록 재생 전용으로 잠깐 전환
@@ -481,6 +533,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     private func finished() {
         DispatchQueue.main.async {
+            // 대기줄에 남은 번역이 있으면 이어서 읽음 (새 문장은 다시 기본 속도부터)
+            if !self.queue.isEmpty {
+                self.speakNextFromQueue()
+                return
+            }
+            self.queueActive = false
             guard !self.synth.isSpeaking else { return }
             if self.restoreRoute {
                 try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)

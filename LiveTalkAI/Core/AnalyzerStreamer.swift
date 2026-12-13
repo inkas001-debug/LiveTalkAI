@@ -11,6 +11,8 @@ protocol Transcribing: AnyObject {
     var tag: Int { get set }
     var paused: Bool { get set }
     var silenceInterval: TimeInterval { get set }
+    /// 영어 긴 문장을 안전한 지점에서 먼저 나누기
+    var smartSplit: Bool { get set }
     var isRunning: Bool { get }
     func start(localeID: String, onDevice: Bool) async throws
     func switchLanguage(localeID: String) async throws
@@ -97,6 +99,9 @@ final class AnalyzerStreamer: Transcribing {
     var onError: ((String) -> Void)?
     var tag = 0
     var silenceInterval: TimeInterval = 1.2   // 이 엔진은 스스로 문장을 나눔 (사용 안 함)
+    var smartSplit = false
+    /// 지금 문장에서 이미 먼저 내보낸 단어 수
+    private var emittedWords = 0
 
     var paused: Bool {
         get { feeder.paused }
@@ -235,22 +240,38 @@ final class AnalyzerStreamer: Transcribing {
         }
         isRunning = false
         volatileText = ""
+        emittedWords = 0
     }
 
     private func handle(text: String, isFinal: Bool, run: Int) {
         guard run == runID else { return }
+        let words = SafeSplitter.words(text)
+        var remaining = emittedWords < words.count ? Array(words[emittedWords...]) : []
         if isFinal {
+            // 먼저 내보낸 부분을 뺀 나머지만 확정
+            emittedWords = 0
             volatileText = ""
-            let t = text.trimmed
             onPartial?("")
-            if !t.isEmpty {
-                onSegmentEnd?(t, tag)
-                onFinal?(t, tag)
+            let rest = remaining.joined(separator: " ").trimmed
+            if !rest.isEmpty {
+                onSegmentEnd?(rest, tag)
+                onFinal?(rest, tag)
             }
-        } else {
-            volatileText = text
-            onPartial?(text)
+            return
         }
+        // 말하는 도중: 안전한 지점이 생기면 그 앞부분을 먼저 확정
+        if smartSplit, let cut = SafeSplitter.splitIndex(remaining) {
+            let chunk = remaining[..<cut].joined(separator: " ").trimmed
+            emittedWords += cut
+            remaining = Array(remaining[cut...])
+            if !chunk.isEmpty {
+                onPartial?("")
+                onSegmentEnd?(chunk, tag)
+                onFinal?(chunk, tag)
+            }
+        }
+        volatileText = remaining.joined(separator: " ")
+        onPartial?(volatileText)
     }
 }
 

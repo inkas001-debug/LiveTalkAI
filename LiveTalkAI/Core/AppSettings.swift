@@ -17,6 +17,8 @@ final class AppSettings: ObservableObject {
     @Published var refineEngine: Engine { didSet { d.set(refineEngine.rawValue, forKey: "refineEngine") } }
     /// 하루 AI 번역 한도 (글자 수, 0 = 제한 없음)
     @Published var aiDailyLimit: Int { didSet { d.set(aiDailyLimit, forKey: "aiDailyLimit") } }
+    /// 영어 긴 문장을 안전한 지점에서 빨리 나누기
+    @Published var smartSplit: Bool { didSet { d.set(smartSplit, forKey: "smartSplit") } }
     @Published var micMode: MicMode { didSet { d.set(micMode.rawValue, forKey: "micMode") } }
 
     @Published var speakTranslation: Bool { didSet { d.set(speakTranslation, forKey: "speakTranslation") } }
@@ -80,6 +82,7 @@ final class AppSettings: ObservableObject {
         let savedRefine = Engine(rawValue: d.string(forKey: "refineEngine") ?? "")
         refineEngine = savedRefine ?? (oldEngine != .apple ? oldEngine : .gemini)
         aiDailyLimit = d.integer(forKey: "aiDailyLimit")
+        smartSplit = d.bool(forKey: "smartSplit")
         micMode = MicMode(rawValue: d.string(forKey: "micMode") ?? "") ?? .auto
         speakTranslation = d.bool(forKey: "speakTranslation")
         speakMine = d.bool(forKey: "speakMine")

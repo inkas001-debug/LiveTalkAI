@@ -13,6 +13,7 @@ final class InterpreterViewModel: ObservableObject {
         var mine: Bool
         var failed = false
         var byAI = false
+        var voiceSkipped = false
     }
 
     struct BigCard: Identifiable {
@@ -112,6 +113,7 @@ final class InterpreterViewModel: ObservableObject {
         if let modern = modernStreamer {
             streamer = modern
             streamer.tag = 0
+            modern.smartSplit = settings.smartSplit && sourceLang.speechLocale.hasPrefix("en")
             hint = "음성인식 준비 중… (처음에는 언어 모델을 내려받아 조금 걸립니다)"
             do {
                 try await modern.start(localeID: sourceLang.speechLocale, onDevice: true)
@@ -189,6 +191,7 @@ final class InterpreterViewModel: ObservableObject {
 
     /// 듣는 언어가 바뀌면 음성인식 언어도 바꿈
     func languageChanged() {
+        streamer.smartSplit = settings.smartSplit && sourceLang.speechLocale.hasPrefix("en")
         guard isRunning else { return }
         let locale = sourceLang.speechLocale
         Task {
@@ -353,7 +356,7 @@ final class InterpreterViewModel: ObservableObject {
             }
 
             guard let engine = aiEngine, from.id != to.id else {
-                if let r = appleResult { speakResult(r, mine: mine, to: to) }
+                if let r = appleResult { speakResult(r, mine: mine, to: to, id: id) }
                 return
             }
 
@@ -363,10 +366,10 @@ final class InterpreterViewModel: ObservableObject {
             }
             if let ai = await TranslationService.result(of: aiTask, within: 3) {
                 applyAI(ai, id: id)
-                speakResult(ai, mine: mine, to: to)
+                speakResult(ai, mine: mine, to: to, id: id)
                 return
             }
-            if let r = appleResult { speakResult(r, mine: mine, to: to) }
+            if let r = appleResult { speakResult(r, mine: mine, to: to, id: id) }
             // 늦게라도 (최대 12초) 오면 글자만 교체
             if let ai = await TranslationService.result(of: aiTask, within: 9) {
                 applyAI(ai, id: id)
@@ -387,7 +390,7 @@ final class InterpreterViewModel: ObservableObject {
         }
     }
 
-    private func speakResult(_ result: String, mine: Bool, to: Lang) {
+    private func speakResult(_ result: String, mine: Bool, to: Lang, id: UUID) {
         guard isRunning else { return }   // 중지·뒤로가기 후에는 읽지 않음
         if mine {
             if settings.showCardForMine { bigCard = BigCard(text: result) }
@@ -395,7 +398,9 @@ final class InterpreterViewModel: ObservableObject {
                 Speaker.shared.speak(result, lang: to.ttsCode, rate: settings.speechRate, toSpeaker: settings.mineToSpeaker)
             }
         } else if settings.speakTranslation {
-            Speaker.shared.speak(result, lang: to.ttsCode, rate: settings.speechRate)
+            Speaker.shared.enqueue(result, lang: to.ttsCode, baseRate: settings.speechRate) { [weak self] in
+                MainActor.assumeIsolated { self?.update(id) { $0.voiceSkipped = true } }
+            }
         }
     }
 
@@ -638,10 +643,10 @@ struct InterpreterView: View {
                     ForEach(Array(vm.lines.enumerated()), id: \.element.id) { index, line in
                         let isCurrent = index == vm.lines.count - 1 && live.isEmpty
                         Group {
-                            if !original && line.byAI {
-                                Text("\(line.translated) \(Image(systemName: "sparkles"))")
+                            if original {
+                                Text(line.original)
                             } else {
-                                Text(original ? line.original : line.translated)
+                                translatedText(line)
                             }
                         }
                             .font(.system(size: isCurrent ? currentSize : pastSize,
@@ -678,6 +683,14 @@ struct InterpreterView: View {
             .onChange(of: vm.partialTranslation) { scrollToEnd(proxy) }
             .onChange(of: vm.lines.last?.translated) { scrollToEnd(proxy) }
         }
+    }
+
+    /// 번역 줄: AI가 다듬었으면 ✨, 음성을 건너뛰었으면 ⏭
+    private func translatedText(_ line: InterpreterViewModel.Line) -> Text {
+        var t = Text(line.translated)
+        if line.byAI { t = Text("\(t) \(Image(systemName: "sparkles"))") }
+        if line.voiceSkipped { t = Text("\(t) \(Image(systemName: "forward.end"))") }
+        return t
     }
 
     private func scrollToEnd(_ proxy: ScrollViewProxy) {
