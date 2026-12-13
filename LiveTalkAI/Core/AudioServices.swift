@@ -455,7 +455,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         var factor: Float = 1
         let length = item.text.count
         if length > 80 { factor *= 1.2 } else if length > 40 { factor *= 1.1 }
-        if !queue.isEmpty { factor *= 1.15 }
+        if !queue.isEmpty { factor *= 1.10 }
         factor = min(factor, 1.25)
         let u = AVSpeechUtterance(string: item.text)
         u.voice = Speaker.voice(for: item.lang)

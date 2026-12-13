@@ -103,6 +103,11 @@ struct SettingsView: View {
                     Text("\(v.name) · \(Speaker.qualityLabel(v))").tag(v.identifier)
                 }
             }
+            if let v = { let _ = voiceTick; return Speaker.voice(for: lang) }() {
+                Text("통역에서 읽는 목소리: \(v.name) · \(Speaker.qualityLabel(v))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             VStack(alignment: .leading) {
                 Text("읽는 속도: \(String(format: "%.2f", settings.speechRate))")
                 Slider(value: $settings.speechRate, in: 0.3...0.65)
@@ -153,13 +158,13 @@ struct SettingsView: View {
 
     private var chatSection: some View {
         Section {
-            Picker("AI 대화 앱", selection: $settings.chatApp) {
+            Picker("My AI 앱", selection: $settings.chatApp) {
                 ForEach(ChatApp.allCases) { app in Text(app.title).tag(app) }
             }
         } header: {
-            Text("AI 대화")
+            Text("My AI")
         } footer: {
-            Text("메인 화면의 'AI 대화'를 누르면 고른 앱이 열립니다(구독 앱 사용, API 요금 없음).")
+            Text("메인 화면의 'My AI'를 누르면 고른 앱이 열립니다(구독 앱 사용, API 요금 없음).")
         }
     }
 

@@ -86,7 +86,7 @@ final class InterpreterViewModel: ObservableObject {
         errorMessage = nil
         guard await checkLanguagePack() else { return }
         guard await Permissions.requestMicAndSpeech() else {
-            errorMessage = "마이크와 음성인식 권한을 허용해 주세요. (아이폰 설정 → LiveTalk AI)"
+            errorMessage = "마이크와 음성인식 권한을 허용해 주세요. (아이폰 설정 → Morago)"
             return
         }
         AudioOwner.claim { [weak self] in

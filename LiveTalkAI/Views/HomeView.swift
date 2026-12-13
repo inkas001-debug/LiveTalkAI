@@ -70,7 +70,7 @@ struct HomeView: View {
                     .frame(width: 50, height: 50)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.blue.gradient))
                 Spacer(minLength: 0)
-                Text("AI 대화").font(.headline).foregroundStyle(Color.primary)
+                Text("My AI").font(.headline).foregroundStyle(Color.primary)
                 HStack(spacing: 3) {
                     Text("\(settings.chatApp.title) 앱 열기")
                     Image(systemName: "arrow.up.forward.app")
@@ -93,8 +93,8 @@ struct HomeView: View {
                 .frame(width: 56, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text("LiveTalk AI").font(.title.bold())
-                Text("동시통역 · AI 대화").font(.subheadline).foregroundStyle(.secondary)
+                Text("Morago").font(.title.bold())
+                Text("동시통역 · 사진 번역 · My AI").font(.subheadline).foregroundStyle(.secondary)
             }
         }
         .padding(.top, 12)
@@ -129,7 +129,7 @@ struct HomeView: View {
             Image(systemName: "globe")
             Text("\(settings.theirLang.name) → \(settings.myLang.name)")
             Spacer()
-            Text("번역: \(settings.aiRefine ? "애플+" + settings.refineEngine.shortTitle : "애플")  ·  대화: \(settings.chatApp.title)")
+            Text("번역: \(settings.aiRefine ? "애플+" + settings.refineEngine.shortTitle : "애플")  ·  My AI: \(settings.chatApp.title)")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
