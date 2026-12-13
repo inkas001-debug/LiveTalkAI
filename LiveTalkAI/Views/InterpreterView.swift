@@ -30,6 +30,8 @@ final class InterpreterViewModel: ObservableObject {
     @Published var bigCard: BigCard?
     @Published var photoBusy = false
     @Published var hint: String?
+    /// 번역 언어팩이 없을 때 안내창
+    @Published var missingPack = false
 
     private let legacyStreamer = SpeechStreamer()
     private var modernStreamer: Transcribing?
@@ -81,6 +83,7 @@ final class InterpreterViewModel: ObservableObject {
 
     func start() async {
         errorMessage = nil
+        guard await checkLanguagePack() else { return }
         guard await Permissions.requestMicAndSpeech() else {
             errorMessage = "마이크와 음성인식 권한을 허용해 주세요. (아이폰 설정 → LiveTalk AI)"
             return
@@ -95,10 +98,7 @@ final class InterpreterViewModel: ObservableObject {
             Speaker.shared.pauseTarget = streamer
             isRunning = true
             updateHint()
-            if await OfflineStatus.translation(from: settings.theirLang, to: settings.myLang) == .needsDownload {
-                hint = "번역 언어팩이 없습니다. 다운로드 창이 뜨면 '다운로드'를 누르세요. (설정 → 오프라인 준비)"
-                AppleTranslator.forward.requestDownload()
-            }
+
             UIApplication.shared.isIdleTimerDisabled = true
             observeRouteChanges()
         } catch {
@@ -129,7 +129,8 @@ final class InterpreterViewModel: ObservableObject {
     }
 
     func stop() {
-        if isRunning { streamer.flushNow() }   // 말하던 문장까지 번역
+        Speaker.shared.stop()
+        if isRunning { streamer.flushNow() }   // 말하던 문장까지 번역(글자만)
         streamer.stop()
         pendingLines.removeAll()
         isRunning = false
@@ -164,6 +165,25 @@ final class InterpreterViewModel: ObservableObject {
             } catch {
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    /// 번역 언어팩이 있는지 확인. 없으면 안내창을 띄우고 false
+    func checkLanguagePack() async -> Bool {
+        let state = await OfflineStatus.translation(from: settings.theirLang, to: settings.myLang)
+        // AI 번역을 쓰는 중이면 언어팩 없이도 진행 (미리보기만 빠짐)
+        if TranslationService.activeAIEngine != nil { return true }
+        switch state {
+        case .needsDownload:
+            if isRunning { stop() }
+            missingPack = true
+            return false
+        case .unsupported:
+            if isRunning { stop() }
+            errorMessage = "\(settings.theirLang.name) → \(settings.myLang.name) 번역은 애플 번역이 지원하지 않습니다."
+            return false
+        default:
+            return true
         }
     }
 
@@ -368,6 +388,7 @@ final class InterpreterViewModel: ObservableObject {
     }
 
     private func speakResult(_ result: String, mine: Bool, to: Lang) {
+        guard isRunning else { return }   // 중지·뒤로가기 후에는 읽지 않음
         if mine {
             if settings.showCardForMine { bigCard = BigCard(text: result) }
             if settings.speakMine {
@@ -519,7 +540,20 @@ struct InterpreterView: View {
                     .transition(.opacity)
             }
         }
-        .onChange(of: settings.theirLangID) { vm.languageChanged() }
+        .onChange(of: settings.theirLangID) {
+            vm.errorMessage = nil
+            Task { if await vm.checkLanguagePack() { vm.languageChanged() } }
+        }
+        .onChange(of: settings.myLangID) {
+            vm.errorMessage = nil
+            Task { _ = await vm.checkLanguagePack() }
+        }
+        .alert("번역 언어팩이 없습니다", isPresented: $vm.missingPack) {
+            Button("내려받기") { AppleTranslator.forward.requestDownload() }
+            Button("닫기", role: .cancel) {}
+        } message: {
+            Text("\(settings.theirLang.name) → \(settings.myLang.name) 번역에 필요한 언어팩을 먼저 내려받아야 합니다. '내려받기'를 누르면 아이폰 다운로드 창이 뜹니다(와이파이 권장). 다 받은 뒤 다시 시작하세요.")
+        }
         .onDisappear {
             hideTask?.cancel()
             vm.stop()

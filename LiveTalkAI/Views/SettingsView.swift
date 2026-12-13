@@ -6,14 +6,9 @@ struct SettingsView: View {
     @State private var keyTick = 0
     @State private var aiMessage: String?
     @State private var voiceTick = 0
-    @State private var transState: OfflineStatus.State = .unknown
-    @State private var speechState: OfflineStatus.State = .unknown
-    @State private var speechDownloading = false
-    @State private var offlineMessage: String?
 
     var body: some View {
         Form {
-            offlineSection
             aiSection
             voiceSection
             listenSection
@@ -23,77 +18,6 @@ struct SettingsView: View {
         .navigationTitle("설정")
         .navigationBarTitleDisplayMode(.inline)
         .onReceive(NotificationCenter.default.publisher(for: .aiUsageChanged)) { _ in usageTick += 1 }
-    }
-
-    // MARK: 오프라인 준비 (기기 안 번역·음성인식)
-
-    private var offlineSection: some View {
-        Section {
-            statusRow(title: "번역 언어팩 (\(settings.theirLang.name) → \(settings.myLang.name))",
-                      state: transState, busy: false) {
-                AppleTranslator.forward.requestDownload()
-                offlineMessage = "다운로드 창이 뜨면 '다운로드'를 누르세요. 끝나면 '다시 확인'을 누르세요."
-            }
-            statusRow(title: "음성인식 모델 (\(settings.theirLang.name))",
-                      state: speechState, busy: speechDownloading) {
-                speechDownloading = true
-                Task {
-                    do {
-                        try await OfflineStatus.downloadSpeech(settings.theirLang)
-                        offlineMessage = nil
-                    } catch {
-                        offlineMessage = "음성 모델을 내려받지 못했습니다: \(error.localizedDescription)"
-                    }
-                    speechDownloading = false
-                    await refreshOffline()
-                }
-            }
-            if let offlineMessage {
-                Text(offlineMessage).font(.footnote).foregroundStyle(Color.orange)
-            }
-            Button("다시 확인") { Task { await refreshOffline() } }
-                .font(.footnote)
-        } header: {
-            Text("오프라인 준비")
-        } footer: {
-            Text("AI를 쓰지 않으면 번역과 음성인식 모두 아이폰 안에서 처리합니다(인터넷 불필요). 처음 한 번만 언어팩과 음성 모델을 내려받으면 됩니다. 와이파이에서 받으세요.")
-        }
-        .task(id: settings.theirLangID + settings.myLangID) { await refreshOffline() }
-    }
-
-    private func refreshOffline() async {
-        transState = await OfflineStatus.translation(from: settings.theirLang, to: settings.myLang)
-        speechState = await OfflineStatus.speech(settings.theirLang)
-    }
-
-    @ViewBuilder
-    private func statusRow(title: String, state: OfflineStatus.State, busy: Bool,
-                           download: @escaping () -> Void) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline)
-                switch state {
-                case .installed:
-                    Label("설치됨 · 오프라인 사용 가능", systemImage: "checkmark.circle.fill")
-                        .font(.caption).foregroundStyle(Color.green)
-                case .needsDownload:
-                    Label("다운로드 필요", systemImage: "arrow.down.circle")
-                        .font(.caption).foregroundStyle(Color.orange)
-                case .unsupported:
-                    Text("이 언어는 지원하지 않습니다").font(.caption).foregroundStyle(.secondary)
-                case .unknown:
-                    Text("확인 중…").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            if busy {
-                ProgressView()
-            } else if state == .needsDownload {
-                Button("내려받기", action: download)
-                    .buttonStyle(.bordered)
-                    .font(.footnote)
-            }
-        }
     }
 
     // MARK: AI 번역 (선택, 유료)
