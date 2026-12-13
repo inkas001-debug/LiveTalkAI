@@ -414,12 +414,14 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     func stop() {
         queue.removeAll()
         queueActive = false
+        speakingLine = nil
         synth.stopSpeaking(at: .immediate)
     }
 
     // MARK: 통역용 읽기 대기줄 (긴 문장·밀린 줄은 빠르게, 너무 밀리면 오래된 줄 건너뛰기)
 
     private struct QueueItem {
+        let id: UUID?
         let text: String
         let lang: String
         let baseRate: Float
@@ -428,13 +430,18 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     private var queue: [QueueItem] = []
     private var queueActive = false
+    /// 지금 읽고 있는 번역 줄이 바뀔 때 (nil = 읽는 중 아님)
+    var onSpeakingLine: ((UUID?) -> Void)?
+    private var speakingLine: UUID? {
+        didSet { if speakingLine != oldValue { onSpeakingLine?(speakingLine) } }
+    }
     /// 기다리는 줄이 이보다 많으면 가장 오래된 줄을 건너뜀 (3줄 이상 밀리면)
     private let maxWaiting = 2
 
-    func enqueue(_ text: String, lang: String, baseRate: Float, onSkip: (() -> Void)? = nil) {
+    func enqueue(_ text: String, lang: String, baseRate: Float, id: UUID? = nil, onSkip: (() -> Void)? = nil) {
         let clean = text.trimmed
         guard !clean.isEmpty else { return }
-        queue.append(QueueItem(text: clean, lang: lang, baseRate: baseRate, onSkip: onSkip))
+        queue.append(QueueItem(id: id, text: clean, lang: lang, baseRate: baseRate, onSkip: onSkip))
         while queue.count > maxWaiting {
             let dropped = queue.removeFirst()
             dropped.onSkip?()
@@ -451,6 +458,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         }
         let item = queue.removeFirst()
         queueActive = true
+        speakingLine = item.id
         // 속도 = 설정 속도 × 문장 길이 보정 × 밀린 줄 보정 (최대 +25%)
         var factor: Float = 1
         let length = item.text.count
@@ -539,6 +547,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
                 return
             }
             self.queueActive = false
+            self.speakingLine = nil
             guard !self.synth.isSpeaking else { return }
             if self.restoreRoute {
                 try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)

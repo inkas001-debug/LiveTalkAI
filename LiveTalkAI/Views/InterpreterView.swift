@@ -33,6 +33,8 @@ final class InterpreterViewModel: ObservableObject {
     @Published var hint: String?
     /// 번역 언어팩이 없을 때 안내창
     @Published var missingPack = false
+    /// 지금 소리로 읽고 있는 번역 줄
+    @Published var speakingLineID: UUID?
 
     private let legacyStreamer = SpeechStreamer()
     private var modernStreamer: Transcribing?
@@ -53,6 +55,9 @@ final class InterpreterViewModel: ObservableObject {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) { modernStreamer = AnalyzerStreamer() }
         #endif
+        Speaker.shared.onSpeakingLine = { [weak self] id in
+            MainActor.assumeIsolated { self?.speakingLineID = id }
+        }
         wire(legacyStreamer)
         if let m = modernStreamer { wire(m) }
     }
@@ -398,7 +403,7 @@ final class InterpreterViewModel: ObservableObject {
                 Speaker.shared.speak(result, lang: to.ttsCode, rate: settings.speechRate, toSpeaker: settings.mineToSpeaker)
             }
         } else if settings.speakTranslation {
-            Speaker.shared.enqueue(result, lang: to.ttsCode, baseRate: settings.speechRate) { [weak self] in
+            Speaker.shared.enqueue(result, lang: to.ttsCode, baseRate: settings.speechRate, id: id) { [weak self] in
                 MainActor.assumeIsolated { self?.update(id) { $0.voiceSkipped = true } }
             }
         }
@@ -652,7 +657,10 @@ struct InterpreterView: View {
                             .font(.system(size: isCurrent ? currentSize : pastSize,
                                           weight: isCurrent ? .medium : .regular))
                             .lineSpacing(isCurrent ? 4 : 2)
-                            .foregroundStyle(color(for: line, isCurrent: isCurrent))
+                            .foregroundStyle(!original && line.id == vm.speakingLineID
+                                             ? Color.blue
+                                             : color(for: line, isCurrent: isCurrent))
+                            .animation(.easeInOut(duration: 0.25), value: vm.speakingLineID)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                             .animation(.easeOut(duration: 0.2), value: isCurrent)
