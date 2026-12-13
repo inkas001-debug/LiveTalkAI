@@ -657,7 +657,7 @@ struct InterpreterView: View {
                             .font(.system(size: isCurrent ? currentSize : pastSize,
                                           weight: isCurrent ? .medium : .regular))
                             .lineSpacing(isCurrent ? 4 : 2)
-                            .foregroundStyle(!original && line.id == vm.speakingLineID
+                            .foregroundStyle(original && line.id == vm.speakingLineID
                                              ? Color.blue
                                              : color(for: line, isCurrent: isCurrent))
                             .animation(.easeInOut(duration: 0.25), value: vm.speakingLineID)
