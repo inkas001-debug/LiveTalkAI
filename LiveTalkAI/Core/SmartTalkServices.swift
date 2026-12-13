@@ -224,6 +224,13 @@ struct OnDeviceReplies {
     @Guide(description: "Exactly four short, natural replies, each written only in the target language")
     var replies: [String]
 }
+
+@available(iOS 26.0, *)
+@Generable
+struct OnDeviceReadings {
+    @Guide(description: "For each sentence, in the same order, how it sounds written only in Korean Hangul letters")
+    var readings: [String]
+}
 #endif
 
 enum ReplySuggester {
@@ -267,14 +274,24 @@ enum ReplySuggester {
             let texts = try await onDeviceSuggest(heard: heard, context: context, their: their, my: my)
             replies = texts.map { SmartReply(text: $0, meaning: "", reading: "") }
         }
-        // 뜻: 비어 있으면 애플 번역으로 / 발음: 일본어는 아이폰 내장 읽기로 (더 정확)
+        // 뜻: 비어 있으면 애플 번역으로 / 발음(한글): 일본어는 아이폰 내장 읽기로 (더 정확)
         var result: [SmartReply] = []
         for var r in replies.prefix(4) {
             if r.meaning.trimmed.isEmpty {
                 r.meaning = (try? await AppleTranslator.smart.translate(r.text)) ?? ""
             }
             if their.id == "ja" { r.reading = JapaneseReading.hangul(r.text) }
+            if their.id == "ko" { r.reading = "" }
             result.append(r)
+        }
+        // 그 밖의 언어(영어 등): 한글 발음이 비어 있으면 아이폰 안의 애플 AI로
+        if their.id != "ko", result.contains(where: { $0.reading.trimmed.isEmpty }), onDeviceProblem == nil,
+           let readings = try? await onDeviceReadings(result.map { $0.text }, lang: their),
+           readings.count == result.count {
+            for i in result.indices where result[i].reading.trimmed.isEmpty {
+                let hangulOnly = readings[i].unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
+                if hangulOnly { result[i].reading = readings[i].trimmed }
+            }
         }
         if result.isEmpty { throw Failure.message("추천 답변을 만들지 못했습니다.") }
         return result
@@ -303,7 +320,7 @@ enum ReplySuggester {
         3) a positive or cheerful reply, 4) a polite, natural short answer. Match the other person's politeness level.
         Return ONLY a JSON array, no other text, in this form:
         [{"text": "reply in \(their.englishName)", "meaning": "its meaning in \(my.englishName)", \
-        "reading": "how to pronounce the reply, written in \(my.englishName) script"}]
+        "reading": "how the reply sounds, written only in Korean Hangul letters (e.g. English 'I'm fine' -> '아임 파인')"}]
         """
         if !context.isEmpty {
             system += "\n\nEarlier lines of the conversation, for context only:\n" + context.map { "- " + $0 }.joined(separator: "\n")
@@ -322,6 +339,22 @@ enum ReplySuggester {
         return items.filter { !$0.text.trimmed.isEmpty }.map {
             SmartReply(text: $0.text.trimmed, meaning: $0.meaning?.trimmed ?? "", reading: $0.reading?.trimmed ?? "")
         }
+    }
+
+    private static func onDeviceReadings(_ texts: [String], lang: Lang) async throws -> [String] {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) {
+            let session = LanguageModelSession(instructions: """
+                You write how \(lang.englishName) sentences sound, using only Korean Hangul letters, \
+                the way a Korean learner would read them aloud. Example: "Nice to meet you" -> "나이스 투 밋 유". \
+                Do not translate the meaning.
+                """)
+            let prompt = texts.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+            let response = try await session.respond(to: prompt, generating: OnDeviceReadings.self)
+            return response.content.readings
+        }
+        #endif
+        return []
     }
 
     private static func onDeviceSuggest(heard: String, context: [String], their: Lang, my: Lang) async throws -> [String] {

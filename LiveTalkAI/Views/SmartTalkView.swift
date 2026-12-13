@@ -38,8 +38,6 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
     private let legacy = SpeechStreamer()
     private var modern: Transcribing?
     private var streamer: Transcribing
-    private let recorder = TalkRecorder()
-    private var recordingID = UUID()
     private var committed = ""
     private var lastActivity = Date()
     private var heardSomething = false
@@ -94,8 +92,7 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
         t.onError = { [weak self] msg in
             MainActor.assumeIsolated { self?.errorMessage = msg }
         }
-        let recorder = self.recorder
-        t.onAudio = { buffer in recorder.write(buffer) }
+        t.onAudio = nil
     }
 
     private func save() {
@@ -149,8 +146,6 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
             livePartial = ""
             heardSomething = false
             lastActivity = Date()
-            recordingID = UUID()
-            recorder.begin(url: Self.audioURL(recordingID))
             if let m = modern {
                 streamer = m
                 m.smartSplit = false
@@ -158,7 +153,6 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
                     try await m.start(localeID: from.speechLocale, onDevice: true)
                 } catch {
                     m.stop()
-                    recorder.begin(url: Self.audioURL(recordingID))
                     streamer = legacy
                     legacy.silenceInterval = 1.2
                     try await legacy.start(localeID: from.speechLocale, onDevice: false)
@@ -173,8 +167,6 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
         } catch {
             errorMessage = error.localizedDescription
             streamer.stop()
-            recorder.finish()
-            try? FileManager.default.removeItem(at: Self.audioURL(recordingID))
         }
     }
 
@@ -182,24 +174,18 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
         guard listening else { return }
         streamer.flushNow()
         streamer.stop()
-        let recorded = recorder.finish()
         stopSilenceTimer()
         listening = false
         let text = committed.trimmed
         committed = ""
         livePartial = ""
-        guard !text.isEmpty else {
-            try? FileManager.default.removeItem(at: Self.audioURL(recordingID))
-            return
-        }
-        addMessage(text, id: recordingID, hasAudio: recorded)
+        guard !text.isEmpty else { return }
+        addMessage(text)
     }
 
     func cancelListening() {
         guard listening else { return }
         streamer.stop()
-        recorder.finish()
-        try? FileManager.default.removeItem(at: Self.audioURL(recordingID))
         stopSilenceTimer()
         listening = false
         committed = ""
@@ -249,11 +235,12 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
 
     // MARK: 번역 + 추천 답변
 
-    private func addMessage(_ text: String, id: UUID, hasAudio: Bool) {
+    private func addMessage(_ text: String) {
         let their = settings.smartTheirLang
         let my = settings.smartMyLang
-        let msg = SmartMessage(id: id, original: text, translated: "번역 중…",
-                               theirLangID: their.id, myLangID: my.id, hasAudio: hasAudio, replyNote: nil)
+        let msg = SmartMessage(original: text, translated: "번역 중…",
+                               theirLangID: their.id, myLangID: my.id, replyNote: nil)
+        let id = msg.id
         let context = messages.suffix(3).map { $0.original }
         messages.append(msg)
         Task {
@@ -305,36 +292,26 @@ final class SmartTalkViewModel: NSObject, ObservableObject, AVAudioPlayerDelegat
 
     // MARK: 듣기 (녹음 재생 · 답변 발음)
 
-    /// 녹음한 실제 목소리 재생
-    func playRecording(_ m: SmartMessage) {
-        guard !listening, m.hasAudio else { return }
-        if playingID == m.id { stopPlayback(); return }
-        stopPlayback()
-        try? ConversationViewModel.configureSpeakerSession()
-        guard let p = try? AVAudioPlayer(contentsOf: Self.audioURL(m.id)) else {
-            errorMessage = "녹음 파일을 찾을 수 없습니다."
-            return
-        }
-        p.delegate = self
-        p.volume = 1
-        p.play()
-        player = p
-        playingID = m.id
-    }
-
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.playingID = nil }
+    /// 들은 말(원문) 발음 듣기
+    func speakOriginal(_ m: SmartMessage) {
+        let key = "msg-\(m.id)"
+        if speakingReply == key { stopPlayback(); return }
+        speak(m.original, langID: m.theirLangID, key: key)
     }
 
     /// 추천 답변 발음 듣기 (slow: 천천히)
     func speakReply(_ r: SmartReply, langID: String, slow: Bool = false) {
+        speak(r.text, langID: langID, key: r.text, slow: slow)
+    }
+
+    private func speak(_ text: String, langID: String, key: String, slow: Bool = false) {
         guard !listening else { return }
         stopPlayback()
         try? ConversationViewModel.configureSpeakerSession()
         try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
         let rate = settings.speechRate * (slow ? 0.75 : 1)
-        Speaker.shared.enqueue(r.text, lang: Lang.find(langID).ttsCode, baseRate: rate, id: UUID(), adaptive: false)
-        speakingReply = r.text
+        Speaker.shared.enqueue(text, lang: Lang.find(langID).ttsCode, baseRate: rate, id: UUID(), adaptive: false)
+        speakingReply = key
     }
 
     func stopPlayback() {
@@ -598,28 +575,24 @@ struct SmartTalkView: View {
     }
 
     private func bubble(_ m: SmartMessage) -> some View {
-        let playing = vm.playingID == m.id
+        let playing = vm.speakingReply == "msg-\(m.id)"
         return VStack(alignment: .leading, spacing: 8) {
             Text(m.original).font(.system(size: 16))
             Divider()
             Text(m.translated)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(m.translated.hasPrefix("⚠️") ? Color.red : Color.primary)
-            if m.hasAudio {
-                Button { vm.playRecording(m) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: playing ? "stop.circle" : "waveform.circle")
-                            .font(.system(size: 18))
-                        Image(systemName: "waveform")
-                            .font(.system(size: 14))
-                            .symbolEffect(.variableColor.iterative, isActive: playing)
-                        Text("녹음 듣기").font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                    .foregroundStyle(playing ? Color.purple : Color.primary.opacity(0.8))
+            Button { if !vm.selecting { vm.speakOriginal(m) } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: playing ? "stop.circle" : "waveform.circle")
+                        .font(.system(size: 20))
+                    Image(systemName: "waveform")
+                        .font(.system(size: 16))
+                        .symbolEffect(.variableColor.iterative, isActive: playing)
                 }
-                .buttonStyle(.plain)
-                .disabled(vm.selecting)
+                .foregroundStyle(playing ? Color.purple : Color.primary.opacity(0.8))
             }
+            .buttonStyle(.plain)
             repliesSection(m)
         }
         .padding(11)
