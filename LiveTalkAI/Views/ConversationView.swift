@@ -344,6 +344,18 @@ struct ConversationView: View {
             await AppleTranslator.convReverse.run(session: session)
         }
         .onAppear { settings.syncConvTranslators() }
+        .overlay(alignment: .top) {
+            if let toastText {
+                Text(toastText)
+                    .font(.caption)
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Color.black.opacity(0.75)))
+                    .padding(.top, 50)
+                    .transition(.opacity)
+            }
+        }
         .onDisappear {
             vm.cancelListening()
             Speaker.shared.stop()
@@ -381,8 +393,9 @@ struct ConversationView: View {
                     .frame(width: 44, height: 44)
             }
             Spacer()
-            Text("대화 번역").font(.headline.weight(.regular))
+            Text("대화 번역").font(.system(size: 16))
             Spacer()
+            aiButton
             Button {
                 vm.selecting ? vm.endSelecting() : vm.startSelecting()
             } label: {
@@ -396,6 +409,39 @@ struct ConversationView: View {
         .padding(.horizontal, 10)
     }
 
+    @State private var toastText: String?
+
+    /// AI 번역 켜기/끄기 (통역·사진 번역과 같은 설정)
+    private var aiButton: some View {
+        Button {
+            if settings.aiRefine {
+                settings.aiRefine = false
+                showToast("AI 번역 끔 · 애플 번역(무료)")
+            } else if !KeychainStore.hasKey(settings.refineEngine) {
+                showToast("설정 → AI 번역에서 \(settings.refineEngine.shortTitle) API 키를 넣어 주세요")
+            } else {
+                settings.aiRefine = true
+                showToast("AI 번역 켬 · \(settings.refineEngine.shortTitle)")
+            }
+        } label: {
+            HStack(spacing: 2) {
+                Image(systemName: "sparkles").font(.system(size: 11))
+                Text("AI").font(.system(size: 12, weight: .bold))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(settings.aiRefine ? Color.purple : Color(.systemGray5)))
+            .foregroundStyle(settings.aiRefine ? Color.white : Color.secondary)
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toastText = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            withAnimation { if toastText == text { toastText = nil } }
+        }
+    }
+
     private var languageBar: some View {
         HStack(spacing: 12) {
             languageChip(selection: $settings.convTheirLangID, name: settings.convTheirLang.name)
@@ -407,7 +453,7 @@ struct ConversationView: View {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.headline)
                     .foregroundStyle(Color.purple)
-                    .frame(width: 52, height: 40)
+                    .frame(width: 48, height: 36)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color(.systemBackground)))
             }
             .disabled(vm.listening != nil)
@@ -424,12 +470,12 @@ struct ConversationView: View {
             }
         } label: {
             HStack {
-                Text(name).font(.body).foregroundStyle(Color.primary)
+                Text(name).font(.system(size: 15)).foregroundStyle(Color.primary)
                 Spacer()
                 Image(systemName: "arrowtriangle.down.fill").font(.system(size: 10)).foregroundStyle(Color.primary)
             }
-            .padding(.horizontal, 18)
-            .frame(height: 44)
+            .padding(.horizontal, 16)
+            .frame(height: 38)
             .background(Capsule().fill(Color(.systemBackground)))
         }
         .disabled(vm.listening != nil)
@@ -503,36 +549,36 @@ struct ConversationView: View {
 
     private func avatar(mine: Bool) -> some View {
         Image(systemName: mine ? "person.fill" : "person")
-            .font(.system(size: 16))
+            .font(.system(size: 13))
             .foregroundStyle(Color.primary.opacity(0.7))
-            .frame(width: 40, height: 40)
+            .frame(width: 32, height: 32)
             .background(Circle().fill(mine ? mineFill : Color(.systemBackground)))
     }
 
     private func bubble(_ m: ConvMessage) -> some View {
         let speaking = vm.speakingID == m.id
         return VStack(alignment: .leading, spacing: 10) {
-            Text(m.original).font(.body)
+            Text(m.original).font(.system(size: 15))
             Divider()
             Text(m.translated)
-                .font(.body)
+                .font(.system(size: 15))
                 .foregroundStyle(m.translated.hasPrefix("⚠️") ? Color.red : Color.primary)
             Button {
                 if !vm.selecting { vm.replay(m) }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "waveform.circle")
-                        .font(.title2)
+                        .font(.system(size: 20))
                     Image(systemName: "waveform")
-                        .font(.title3)
+                        .font(.system(size: 16))
                         .symbolEffect(.variableColor.iterative, isActive: speaking)
                 }
                 .foregroundStyle(speaking ? Color.purple : Color.primary.opacity(0.8))
             }
             .buttonStyle(.plain)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18).fill(m.mine ? mineFill : Color(.systemBackground)))
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 16).fill(m.mine ? mineFill : Color(.systemBackground)))
     }
 
     private func liveBubble(_ side: ConversationViewModel.Side) -> some View {
@@ -542,6 +588,7 @@ struct ConversationView: View {
             HStack(spacing: 8) {
                 ProgressView()
                 Text(vm.livePartial.isEmpty ? "듣는 중…" : vm.livePartial)
+                    .font(.system(size: 15))
                     .foregroundStyle(.secondary)
             }
             .padding(14)
@@ -601,7 +648,7 @@ struct ConversationView: View {
         let lang = side == .mine ? settings.convMyLang : settings.convTheirLang
         return VStack(spacing: 18) {
             Text("말하세요: \(lang.name)")
-                .font(.title3)
+                .font(.system(size: 16))
                 .foregroundStyle(Color.primary)
             VoiceWaves(level: vm.voiceLevel)
                 .frame(height: 56)
@@ -628,11 +675,11 @@ struct ConversationView: View {
                 Image(systemName: active ? "stop.fill" : "mic.fill")
                 Text(active ? "듣는 중" : name)
             }
-            .font(.title3)
+            .font(.system(size: 16, weight: .medium))
             .foregroundStyle(Color.white)
             .frame(maxWidth: .infinity)
-            .frame(height: 66)
-            .background(RoundedRectangle(cornerRadius: 24).fill(active ? Color.red : Color.black))
+            .frame(height: 54)
+            .background(RoundedRectangle(cornerRadius: 20).fill(active ? Color.red : Color.black))
         }
     }
 }
