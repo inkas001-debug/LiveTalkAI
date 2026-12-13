@@ -102,6 +102,9 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
                 // 원문 언어: 직접 고른 언어, 또는 화면 글자로 알아냄 (모르면 이번엔 건너뜀)
                 let source = s.photoSourceLang
                     ?? LanguageDetect.detect(blocks.map { $0.text }.joined(separator: " "), minConfidence: 0.6)
+                if s.photoSourceLang == nil, let source, s.photoDetectedLangID != source.id {
+                    s.photoDetectedLangID = source.id
+                }
                 if let source, source.id != target.id {
                     await AppleTranslator.photo.ensurePhotoLanguages(source: source.translationCode,
                                                                      target: target.translationCode)

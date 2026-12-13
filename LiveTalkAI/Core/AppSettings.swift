@@ -117,6 +117,9 @@ final class AppSettings: ObservableObject {
     }
 
     var photoSourceLang: Lang? { photoSourceLangID == "auto" ? nil : Lang.find(photoSourceLangID) }
+    /// 자동 감지로 알아낸 사진 속 언어 (화면 표시용, 저장 안 함)
+    @Published var photoDetectedLangID: String?
+    var photoDetectedLang: Lang? { photoDetectedLangID.map { Lang.find($0) } }
     var photoTargetLang: Lang { Lang.find(photoTargetLangID) }
 
     func syncPhotoTranslator() {

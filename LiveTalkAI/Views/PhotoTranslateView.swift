@@ -73,6 +73,7 @@ final class PhotoTranslateViewModel: ObservableObject {
             source = chosen
         } else if let found = LanguageDetect.detect(page.blocks.map { $0.text }.joined(separator: " ")) {
             source = found
+            s.photoDetectedLangID = found.id
         } else {
             update(id) { $0.status = "글자의 언어를 알아볼 수 없습니다. 아래에서 '사진 속 언어'를 직접 고르세요." }
             return
@@ -144,6 +145,7 @@ struct PhotoTranslateView: View {
     @State private var showFiles = false
     @State private var showScanner = false
     @State private var showText = false
+    @State private var toastText: String?
 
     var body: some View {
         ZStack {
@@ -204,9 +206,22 @@ struct PhotoTranslateView: View {
                 .ignoresSafeArea()
         }
         .sheet(isPresented: $showText) { textSheet }
+        .overlay(alignment: .top) {
+            if let toastText {
+                Text(toastText)
+                    .font(.caption)
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Color.black.opacity(0.75)))
+                    .padding(.top, 60)
+                    .transition(.opacity)
+            }
+        }
     }
 
     private func languageChanged() {
+        if settings.photoSourceLangID != "auto" { settings.photoDetectedLangID = nil }
         // 번역 세션이 새 언어로 바뀔 시간을 조금 준 뒤 다시 번역
         camera.clearCache()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { vm.retranslateAll() }
@@ -320,6 +335,7 @@ struct PhotoTranslateView: View {
                     .shadow(radius: 3)
             }
             Spacer()
+            aiButton
             if vm.isShowingResult {
                 Text("길게 누르면 원문")
                     .font(.caption)
@@ -341,6 +357,40 @@ struct PhotoTranslateView: View {
         .padding(.horizontal, 12)
     }
 
+    /// AI 번역 켜기/끄기 (찍은 사진·고른 사진에 적용, 실시간 카메라는 무료 애플 번역)
+    private var aiButton: some View {
+        Button {
+            if settings.aiRefine {
+                settings.aiRefine = false
+                showToast("AI 번역 끔 · 애플 번역(무료)")
+            } else if !KeychainStore.hasKey(settings.refineEngine) {
+                showToast("설정 → AI 번역에서 \(settings.refineEngine.shortTitle) API 키를 넣어 주세요")
+            } else {
+                settings.aiRefine = true
+                showToast("AI 번역 켬 · \(settings.refineEngine.shortTitle) (찍은 사진에 적용)")
+            }
+            if vm.isShowingResult {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { vm.retranslateAll() }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "sparkles").font(.system(size: 12))
+                Text("AI").font(.system(size: 13, weight: .bold))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(settings.aiRefine ? Color.purple : Color.black.opacity(0.45)))
+            .foregroundStyle(Color.white)
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toastText = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            withAnimation { if toastText == text { toastText = nil } }
+        }
+    }
+
     private var languageBar: some View {
         HStack {
             Menu {
@@ -349,7 +399,9 @@ struct PhotoTranslateView: View {
                     ForEach(Lang.all) { l in Text(l.name).tag(l.id) }
                 }
             } label: {
-                langLabel(settings.photoSourceLang?.name ?? "자동 감지")
+                langLabel(settings.photoSourceLang?.name
+                          ?? settings.photoDetectedLang.map { "\($0.name) (자동)" }
+                          ?? "자동 감지")
             }
             .frame(maxWidth: .infinity)
 
