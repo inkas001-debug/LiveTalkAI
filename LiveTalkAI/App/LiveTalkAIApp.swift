@@ -9,6 +9,7 @@ struct LiveTalkAIApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(settings)
+                .preferredColorScheme(.light)   // 아이폰이 다크 모드여도 항상 밝은 화면
         }
     }
 }
