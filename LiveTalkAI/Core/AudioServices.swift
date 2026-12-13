@@ -61,6 +61,7 @@ enum AudioRouteManager {
 
         try s.setCategory(.playAndRecord, mode: .default, options: options)
         try s.setActive(true, options: [])
+        try? s.overrideOutputAudioPort(.none)   // 대화 번역의 '스피커 고정'이 남지 않게
 
         let inputs = s.availableInputs ?? []
         if useBluetoothMic {
@@ -433,7 +434,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     /// 지금 읽고 있는 번역 줄이 바뀔 때 (nil = 읽는 중 아님)
     var onSpeakingLine: ((UUID?) -> Void)?
     private var speakingLine: UUID? {
-        didSet { if speakingLine != oldValue { onSpeakingLine?(speakingLine) } }
+        didSet {
+            if speakingLine != oldValue {
+                onSpeakingLine?(speakingLine)
+                NotificationCenter.default.post(name: .speakingLineChanged, object: speakingLine)
+            }
+        }
     }
     /// 기다리는 줄이 이보다 많으면 가장 오래된 줄을 건너뜀 (3줄 이상 밀리면)
     private let maxWaiting = 2
@@ -556,4 +562,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
             self.pauseTarget?.paused = false
         }
     }
+}
+
+extension Notification.Name {
+    /// 지금 읽고 있는 줄이 바뀜 (object: UUID?)
+    static let speakingLineChanged = Notification.Name("speakingLineChanged")
 }

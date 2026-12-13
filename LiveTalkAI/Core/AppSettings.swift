@@ -19,6 +19,9 @@ final class AppSettings: ObservableObject {
     @Published var aiDailyLimit: Int { didSet { d.set(aiDailyLimit, forKey: "aiDailyLimit") } }
     /// 영어 긴 문장을 안전한 지점에서 빨리 나누기
     @Published var smartSplit: Bool { didSet { d.set(smartSplit, forKey: "smartSplit") } }
+    /// 대화 번역 언어
+    @Published var convTheirLangID: String { didSet { d.set(convTheirLangID, forKey: "convTheirLang"); syncConvTranslators() } }
+    @Published var convMyLangID: String { didSet { d.set(convMyLangID, forKey: "convMyLang"); syncConvTranslators() } }
     @Published var micMode: MicMode { didSet { d.set(micMode.rawValue, forKey: "micMode") } }
 
     @Published var speakTranslation: Bool { didSet { d.set(speakTranslation, forKey: "speakTranslation") } }
@@ -83,6 +86,8 @@ final class AppSettings: ObservableObject {
         refineEngine = savedRefine ?? (oldEngine != .apple ? oldEngine : .gemini)
         aiDailyLimit = d.integer(forKey: "aiDailyLimit")
         smartSplit = d.bool(forKey: "smartSplit")
+        convTheirLangID = d.string(forKey: "convTheirLang") ?? "ja"
+        convMyLangID = d.string(forKey: "convMyLang") ?? "ko"
         micMode = MicMode(rawValue: d.string(forKey: "micMode") ?? "") ?? .auto
         speakTranslation = d.bool(forKey: "speakTranslation")
         speakMine = d.bool(forKey: "speakMine")
@@ -114,6 +119,14 @@ final class AppSettings: ObservableObject {
     func syncAppleTranslators() {
         AppleTranslator.forward.setLanguages(source: theirLang.translationCode, target: myLang.translationCode)
         AppleTranslator.reverse.setLanguages(source: myLang.translationCode, target: theirLang.translationCode)
+    }
+
+    var convTheirLang: Lang { Lang.find(convTheirLangID) }
+    var convMyLang: Lang { Lang.find(convMyLangID) }
+
+    func syncConvTranslators() {
+        AppleTranslator.convForward.setLanguages(source: convTheirLang.translationCode, target: convMyLang.translationCode)
+        AppleTranslator.convReverse.setLanguages(source: convMyLang.translationCode, target: convTheirLang.translationCode)
     }
 
     var photoSourceLang: Lang? { photoSourceLangID == "auto" ? nil : Lang.find(photoSourceLangID) }

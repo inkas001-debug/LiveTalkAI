@@ -7,11 +7,12 @@ import SafariServices
 struct HomeView: View {
     @EnvironmentObject var settings: AppSettings
     @StateObject private var interpreter = InterpreterViewModel()
+    @StateObject private var conversation = ConversationViewModel()
     @Environment(\.scenePhase) private var scenePhase
     @State private var webURL: ExternalAIBar.IdentifiableURL?
 
     enum Route: Hashable {
-        case interpreter, photo, settings
+        case interpreter, conversation, photo, settings
     }
 
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
@@ -24,6 +25,8 @@ struct HomeView: View {
                     LazyVGrid(columns: columns, spacing: 14) {
                         card(.interpreter, title: "동시통역", icon: "waveform",
                              detail: "들리는 말을 실시간 자막과 번역으로", color: Color.purple)
+                        card(.conversation, title: "대화 번역", icon: "bubble.left.and.text.bubble.right.fill",
+                             detail: "마주 보고 번갈아 말하며 번역", color: Color.teal)
                         chatAppCard
                         card(.photo, title: "사진 번역", icon: "camera.viewfinder",
                              detail: "메뉴판·표지판을 찍어서 번역", color: Color.orange)
@@ -38,6 +41,7 @@ struct HomeView: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .interpreter: InterpreterView(vm: interpreter)
+                case .conversation: ConversationView(vm: conversation)
                 case .photo: PhotoTranslateView()
                 case .settings: SettingsView()
                 }
@@ -48,6 +52,7 @@ struct HomeView: View {
         .onChange(of: scenePhase) {
             if scenePhase == .background {
                 interpreter.stop()
+                conversation.cancelListening()
                 Speaker.shared.stop()
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }

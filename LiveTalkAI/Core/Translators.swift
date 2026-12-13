@@ -15,6 +15,8 @@ final class AppleTranslator: ObservableObject {
     static let forward = AppleTranslator()   // 상대 언어 → 내 언어
     static let reverse = AppleTranslator()   // 내 언어 → 상대 언어
     static let photo = AppleTranslator()     // 사진 번역 (원문 자동 감지 가능)
+    static let convForward = AppleTranslator()   // 대화 번역: 상대 언어 → 내 언어
+    static let convReverse = AppleTranslator()   // 대화 번역: 내 언어 → 상대 언어
 
     @Published var configuration: TranslationSession.Configuration?
 
