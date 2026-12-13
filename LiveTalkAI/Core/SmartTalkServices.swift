@@ -273,9 +273,10 @@ enum ReplySuggester {
         let my = (their.id == heardLang.id) ? rightLang : heardLang              // 뜻 풀이 언어 (보통 한국어)
         let meaningTranslator = (their.id == heardLang.id) ? AppleTranslator.smart : AppleTranslator.smartReverse
         var replies: [SmartReply] = []
+        var usedAI = false
         if let engine = TranslationService.activeAIEngine {
             let task = Task { try await aiSuggest(heard: heard, heardLang: heardLang, context: context, their: their, my: my, engine: engine) }
-            if let r = await within(task, seconds: 15), !r.isEmpty { replies = r }
+            if let r = await within(task, seconds: 15), !r.isEmpty { replies = r; usedAI = true }
         }
         if replies.isEmpty {
             if let problem = onDeviceProblem { throw Failure.message(problem) }
@@ -289,11 +290,12 @@ enum ReplySuggester {
                 r.meaning = (try? await meaningTranslator.translate(r.text)) ?? ""
             }
             if their.id == "ja" { r.reading = JapaneseReading.hangul(r.text) }
-            if their.id == "ko" { r.reading = "" }
+            // AI를 쓰지 않을 때는 영어·일본어만 한글 발음
+            if their.id == "ko" || (!usedAI && their.id != "ja" && their.id != "en") { r.reading = "" }
             result.append(r)
         }
         // 그 밖의 언어(영어 등): 한글 발음이 비어 있으면 아이폰 안의 애플 AI로
-        if their.id != "ko", result.contains(where: { $0.reading.trimmed.isEmpty }), onDeviceProblem == nil,
+        if their.id != "ko", usedAI || their.id == "en", result.contains(where: { $0.reading.trimmed.isEmpty }), onDeviceProblem == nil,
            let readings = try? await onDeviceReadings(result.map { $0.text }, lang: their),
            readings.count == result.count {
             for i in result.indices where result[i].reading.trimmed.isEmpty {
