@@ -107,6 +107,8 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
     private var lastPartial = ""
     private(set) var active = false
     var onActive: ((Bool) -> Void)?
+    var onMessage: ((String) -> Void)?
+    private var possibleObs: NSKeyValueObservation?
 
     private let size = CGSize(width: 960, height: 420)
 
@@ -119,6 +121,10 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
         c.requiresLinearPlayback = true
         c.delegate = self
         controller = c
+        possibleObs = c.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] c, _ in
+            let ok = c.isPictureInPicturePossible
+            Task { @MainActor in if ok { self?.onMessage?("✓ PiP 준비됨 · 유튜브로 가면 자막 창이 떠요") } }
+        }
         render()
         timer?.invalidate()
         // 화면이 멈춘 것으로 보이지 않게 1초마다 다시 그림
@@ -127,10 +133,22 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
         }
     }
 
-    func start() { prepare(); controller?.startPictureInPicture() }
+    /// 바로 시작하지 못하면 잠시 기다렸다 다시 시도 (층이 화면에 붙고 첫 그림이 들어가야 가능)
+    func start(tries: Int = 6) {
+        prepare()
+        render()
+        guard let c = controller else { onMessage?("이 기기는 PiP를 지원하지 않아요"); return }
+        if c.isPictureInPicturePossible { c.startPictureInPicture(); return }
+        if tries > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.start(tries: tries - 1) }
+        } else {
+            onMessage?("PiP를 시작할 수 없어요 · 다른 앱의 PiP(유튜브 작은 창 등)를 닫고 다시 눌러 주세요")
+        }
+    }
     func stop() {
         controller?.stopPictureInPicture()
         timer?.invalidate(); timer = nil
+        possibleObs = nil
         controller = nil
         active = false
     }
@@ -210,23 +228,37 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ c: AVPictureInPictureController) {
         Task { @MainActor in self.active = true; self.onActive?(true) }
     }
+    nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        let msg = error.localizedDescription
+        Task { @MainActor in self.onMessage?("PiP 시작 실패: \(msg)") }
+    }
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
         Task { @MainActor in self.active = false; self.onActive?(false) }
     }
 }
 
 /// PiP 자막이 그려지는 층을 화면에 붙여 둠 (PiP는 화면에 있는 층에서만 시작할 수 있음)
-struct PiPLayerView: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView()
+/// 크기가 정해질 때마다 층 크기를 맞춤 (처음엔 크기가 0이라 층이 안 보였음)
+final class PiPHostView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        layer.addSublayer(SubtitlePiP.shared.layer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
         let l = SubtitlePiP.shared.layer
-        l.frame = v.bounds
-        v.layer.addSublayer(l)
-        return v
+        if l.superlayer !== layer { layer.addSublayer(l) }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        l.frame = bounds
+        CATransaction.commit()
     }
-    func updateUIView(_ v: UIView, context: Context) {
-        SubtitlePiP.shared.layer.frame = v.bounds
-    }
+}
+
+struct PiPLayerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> PiPHostView { PiPHostView(frame: CGRect(x: 0, y: 0, width: 128, height: 56)) }
+    func updateUIView(_ v: PiPHostView, context: Context) { v.setNeedsLayout() }
 }
 
 /// 아이폰 '화면 기록(방송)' 시작 버튼 (Morago 방송 확장이 골라진 상태)

@@ -122,6 +122,7 @@ final class InterpreterViewModel: ObservableObject {
                     self?.hint = on ? "🎧 영상 소리를 받는 중 · 유튜브·틱톡으로 가면 PiP 자막이 떠요" : "🎧 '화면 기록 시작'을 눌러 주세요"
                 }
                 InternalAudioServer.shared.start()
+                SubtitlePiP.shared.onMessage = { [weak self] m in self?.hint = m }
                 SubtitlePiP.shared.prepare()
                 showInternalGuide = true
             } else {
