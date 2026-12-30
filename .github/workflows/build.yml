@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -58,8 +61,17 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/LiveTalkAI.app Payload/
-          zip -qry LiveTalkAI.ipa Payload
-          ls -lh LiveTalkAI.ipa
+          APP=Payload/LiveTalkAI.app
+          ls "$APP/PlugIns" || true
+          # 키보드와 설정을 같이 쓰기 위한 App Group 권한을 넣어 둠 (Sideloadly가 내 Apple ID로 다시 서명)
+          if [ -d "$APP/PlugIns/MoragoKeyboard.appex" ]; then
+            codesign -f -s - --entitlements MoragoKeyboard/MoragoKeyboard.entitlements "$APP/PlugIns/MoragoKeyboard.appex"
+          fi
+          codesign -f -s - --entitlements LiveTalkAI/LiveTalkAI.entitlements "$APP"
+          codesign -d --entitlements - "$APP" || true
+          zip -qry Morago-iOS-build${{ github.run_number }}.ipa Payload
+          cp Morago-iOS-build${{ github.run_number }}.ipa LiveTalkAI.ipa
+          ls -lh *.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
@@ -67,3 +79,11 @@ jobs:
           name: LiveTalkAI-ipa-build${{ github.run_number }}
           path: LiveTalkAI.ipa
           retention-days: 30
+
+      - name: Publish release (download directly)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "ios-build${{ github.run_number }}" Morago-iOS-build${{ github.run_number }}.ipa \
+            --title "Morago iOS build ${{ github.run_number }}" \
+            --notes "Sideloadly로 설치하세요. 무료 Apple ID는 7일마다 다시 설치(갱신)해야 합니다." --latest

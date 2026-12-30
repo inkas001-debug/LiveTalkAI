@@ -19,7 +19,30 @@ struct HomeView: View {
     /// 세로 폰은 2칸, 가로·태블릿은 화면 폭에 맞게 3~4칸
     private let columns = [GridItem(.adaptive(minimum: 160, maximum: 260), spacing: 14)]
 
+    @State private var path: [Route] = []
+
     var body: some View {
+        // 안드로이드 Morago처럼 첫 화면은 바로 동시통역 (대화·사진·설정은 동시통역 화면의 버튼으로)
+        NavigationStack(path: $path) {
+            InterpreterView(vm: interpreter, isRoot: true, open: { path.append($0) })
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .interpreter: InterpreterView(vm: interpreter)
+                case .conversation: ConversationView(vm: conversation)
+                case .smartTalk: SmartTalkView(vm: smartTalk)
+                case .photo: PhotoTranslateView()
+                case .settings: SettingsView()
+                }
+            }
+        }
+        .tint(Color.purple)
+        .onChange(of: scenePhase) {
+            if scenePhase == .background { releaseAudio() }
+        }
+    }
+
+    /// 예전 홈 화면 (지금은 쓰지 않음)
+    private var oldHome: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {

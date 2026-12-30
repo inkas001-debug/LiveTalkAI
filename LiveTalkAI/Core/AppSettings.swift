@@ -6,15 +6,15 @@ final class AppSettings: ObservableObject {
     static let shared = AppSettings()
     private let d = UserDefaults.standard
 
-    @Published var theirLangID: String { didSet { d.set(theirLangID, forKey: "theirLang"); syncAppleTranslators() } }
-    @Published var myLangID: String { didSet { d.set(myLangID, forKey: "myLang"); syncAppleTranslators() } }
+    @Published var theirLangID: String { didSet { d.set(theirLangID, forKey: "theirLang"); syncAppleTranslators(); syncShared() } }
+    @Published var myLangID: String { didSet { d.set(myLangID, forKey: "myLang"); syncAppleTranslators(); syncShared() } }
 
     @Published var translateEngine: Engine { didSet { d.set(translateEngine.rawValue, forKey: "translateEngine") } }
     @Published var chatEngine: Engine { didSet { d.set(chatEngine.rawValue, forKey: "chatEngine") } }
     @Published var chatApp: ChatApp { didSet { d.set(chatApp.rawValue, forKey: "chatApp") } }
     /// AI로 최종 번역 다듬기 (유료 API 키 필요)
-    @Published var aiRefine: Bool { didSet { d.set(aiRefine, forKey: "aiRefine") } }
-    @Published var refineEngine: Engine { didSet { d.set(refineEngine.rawValue, forKey: "refineEngine") } }
+    @Published var aiRefine: Bool { didSet { d.set(aiRefine, forKey: "aiRefine"); syncShared() } }
+    @Published var refineEngine: Engine { didSet { d.set(refineEngine.rawValue, forKey: "refineEngine"); syncShared() } }
     /// 하루 AI 번역 한도 (글자 수, 0 = 제한 없음)
     @Published var aiDailyLimit: Int { didSet { d.set(aiDailyLimit, forKey: "aiDailyLimit") } }
     /// 영어 긴 문장을 안전한 지점에서 빨리 나누기
@@ -109,6 +109,17 @@ final class AppSettings: ObservableObject {
         speakChatReply = d.bool(forKey: "speakChatReply")
         autoSendVoice = d.bool(forKey: "autoSendVoice")
         chatSystemPrompt = d.string(forKey: "chatSystemPrompt") ?? AppSettings.defaultSystemPrompt
+        syncShared()
+    }
+
+    /// Morago 키보드와 같이 쓰는 설정 (언어·AI·키)
+    func syncShared() {
+        SharedStore.theirLangID = theirLangID
+        SharedStore.myLangID = myLangID
+        let e: Engine = aiRefine ? refineEngine : .apple
+        SharedStore.engine = e.rawValue
+        SharedStore.model = e == .apple ? "" : translateModel(for: e)
+        for en in Engine.aiEngines { SharedStore.setKey(KeychainStore.get(en.keychainKey) ?? "", for: en.rawValue) }
     }
 
     var theirLang: Lang { Lang.find(theirLangID) }

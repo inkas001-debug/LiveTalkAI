@@ -454,6 +454,9 @@ final class InterpreterViewModel: ObservableObject {
 struct InterpreterView: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject var vm: InterpreterViewModel
+    /// 첫 화면이면 뒤로 버튼 대신 설정 버튼
+    var isRoot: Bool = false
+    var open: (HomeView.Route) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @State private var toastText: String?
     /// 통역 중에는 위·아래 버튼을 숨기고, 화면을 만지면 잠깐 보여 줌
@@ -527,13 +530,19 @@ struct InterpreterView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    vm.stop()
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(Color.primary)
+                if isRoot {
+                    Button { vm.stop(); open(.settings) } label: {
+                        Image(systemName: "gearshape").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
+                    }
+                } else {
+                    Button {
+                        vm.stop()
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(Color.primary)
+                    }
                 }
             }
             ToolbarItem(placement: .principal) { languageBar }
@@ -582,7 +591,7 @@ struct InterpreterView: View {
         }
         .onDisappear {
             hideTask?.cancel()
-            vm.stop()
+            if !isRoot { vm.stop() }
         }
     }
 
@@ -608,11 +617,15 @@ struct InterpreterView: View {
     /// 누른 위치에 따라 위·아래 버튼 숨김/표시
     private func handleTap(y: CGFloat, height: CGFloat) {
         hideTask?.cancel()
-        let edge = height * 0.16
-        if y < edge || y > height - edge {
-            controlsVisible = true                 // 맨 위·맨 아래를 누르면 나타남
-        } else if vm.isRunning {
-            controlsVisible = false                // 자막 부분을 누르면 숨김 (통역 중일 때)
+        // 화면 아무 곳(가운데 포함)이나 누르면 버튼 보이기/숨기기, 보이면 잠시 뒤 다시 숨김
+        guard vm.isRunning else { controlsVisible = true; return }
+        controlsVisible.toggle()
+        if controlsVisible {
+            hideTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                guard !Task.isCancelled, vm.isRunning else { return }
+                controlsVisible = false
+            }
         }
     }
 
@@ -670,23 +683,32 @@ struct InterpreterView: View {
                                 translatedText(line)
                             }
                         }
-                            .font(.system(size: isCurrent ? currentSize : pastSize,
-                                          weight: isCurrent ? .medium : .regular))
+                            // 지금 줄: 원문·번역 같은 크기로 크게·굵게, 연보라 배경, 아래 한 줄 띄움
+                            .font(.system(size: isCurrent ? currentSize + 2 : pastSize,
+                                          weight: isCurrent ? .bold : .regular))
                             .lineSpacing(isCurrent ? 4 : 2)
                             .foregroundStyle(original && line.id == vm.speakingLineID
                                              ? Color.blue
                                              : color(for: line, isCurrent: isCurrent))
                             .animation(.easeInOut(duration: 0.25), value: vm.speakingLineID)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(isCurrent ? 10 : 0)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(isCurrent ? Color(red: 0.937, green: 0.906, blue: 1.0) : Color.clear))
+                            .padding(.bottom, isCurrent ? 22 : 0)
                             .textSelection(.enabled)
                             .animation(.easeOut(duration: 0.2), value: isCurrent)
                     }
                     if !live.isEmpty {
                         Text(live)
-                            .font(.system(size: currentSize, weight: .medium))
+                            .font(.system(size: currentSize + 2, weight: .bold))
                             .lineSpacing(4)
                             .foregroundStyle(Color.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color(red: 0.937, green: 0.906, blue: 1.0)))
+                            .padding(.bottom, 22)
                     }
                     // 아래쪽은 떠 있는 버튼에 가리지 않도록 여백
                     Color.clear.frame(height: original ? 8 : 64).id("end")
@@ -769,6 +791,11 @@ struct InterpreterView: View {
                 notice(h, color: Color.orange)
             }
             HStack {
+                if isRoot {
+                    circleButton("camera") { vm.stop(); open(.photo) }
+                        .opacity(vm.isRunning ? 0.35 : 1).disabled(vm.isRunning)
+                    Spacer()
+                }
                 Button {
                     settings.speakTranslation.toggle()
                     if !settings.speakTranslation { Speaker.shared.stop() }
@@ -809,24 +836,34 @@ struct InterpreterView: View {
                         Label("자막 내보내기", systemImage: "square.and.arrow.up")
                     }
                     .disabled(vm.lines.isEmpty)
-                    Button(role: .destructive) {
-                        vm.clear()
-                    } label: {
-                        Label("자막 지우기", systemImage: "trash")
-                    }
-                    .disabled(vm.lines.isEmpty)
                 } label: {
-                    Image(systemName: "arrow.right")
+                    Image(systemName: "ellipsis")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Color.primary)
                         .frame(width: 38, height: 38)
                         .background(Circle().fill(Color(.systemBackground)))
                         .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
                 }
+                if isRoot {
+                    Spacer()
+                    circleButton("person.2") { vm.stop(); open(.conversation) }
+                        .opacity(vm.isRunning ? 0.35 : 1).disabled(vm.isRunning)
+                }
             }
-            .padding(.horizontal, 44)
+            .padding(.horizontal, isRoot ? 24 : 44)
         }
         .padding(.bottom, 6)
+    }
+
+    private func circleButton(_ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Color.primary)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(Color(.systemBackground)))
+                .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+        }
     }
 
     private func notice(_ text: String, color: Color) -> some View {

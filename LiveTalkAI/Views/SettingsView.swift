@@ -9,6 +9,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            keyboardSection
             aiSection
             voiceSection
             listenSection
@@ -18,6 +19,26 @@ struct SettingsView: View {
         .navigationTitle("설정")
         .navigationBarTitleDisplayMode(.inline)
         .onReceive(NotificationCenter.default.publisher(for: .aiUsageChanged)) { _ in usageTick += 1 }
+    }
+
+    // MARK: Morago 키보드 (채팅 도우미)
+
+    private var keyboardSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("채팅 앱에서 한국어로 쓴 답장을 현지 말투로 바꿔 넣고, 복사한 상대 메시지를 번역해 답장까지 추천합니다.")
+                    .font(.footnote)
+                Text("켜는 법: 아이폰 설정 → 일반 → 키보드 → 키보드 → 새로운 키보드 추가 → Morago → Morago를 눌러 '전체 접근 허용' 켜기")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text("쓰는 법: 평소 키보드로 한국어 답장을 쓰고 🌐로 Morago 키보드로 바꾼 뒤 '현지 말로 바꾸기' → 골라서 누르면 입력칸의 글이 바뀝니다.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text(SharedStore.available ? "✓ 키보드와 설정 공유됨 (언어·AI 키)" : "키보드와 설정 공유 안 됨 · 키보드는 영어·애플 AI로 동작합니다")
+                    .font(.footnote).foregroundStyle(SharedStore.available ? Color.purple : Color.orange)
+            }
+            Button("아이폰 설정 열기") {
+                if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+            }
+        } header: { Text("Morago 키보드 (채팅 도우미)") }
     }
 
     // MARK: AI 번역 (선택, 유료)
@@ -235,6 +256,7 @@ struct APIKeyRow: View {
     private func save() {
         let v = key.trimmed
         KeychainStore.set(v, for: engine.keychainKey)
+        AppSettings.shared.syncShared()
         saved = !v.isEmpty
         onChange()
     }
