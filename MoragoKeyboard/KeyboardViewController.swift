@@ -27,6 +27,11 @@ final class KeyboardViewController: UIInputViewController {
         host = h
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        model.importFromClipboard()
+    }
+
     override func textDidChange(_ textInput: UITextInput?) {
         model.refreshInput()
     }
@@ -64,6 +69,22 @@ final class KeyboardModel: ObservableObject {
         return ((p?.documentContextBeforeInput ?? "") + (p?.documentContextAfterInput ?? "")).trimmingCharacters(in: .whitespacesAndNewlines)
     }
     func refreshInput() { inputPreview = currentInput }
+
+    @Published var engineName = KeyboardAI.engineName
+    /// Morago 앱의 '키보드에 설정 보내기'로 복사된 설정을 가져오고 클립보드는 비움
+    func importFromClipboard() {
+        guard fullAccess(), UIPasteboard.general.hasStrings,
+              let s = UIPasteboard.general.string, s.hasPrefix(SharedStore.prefix) else { return }
+        if SharedStore.importString(s) {
+            UIPasteboard.general.string = ""
+            targetID = SharedStore.theirLangID; UserDefaults.standard.set(targetID, forKey: "kb.target")
+            tone = SharedStore.tone
+            engineName = KeyboardAI.engineName
+            error = nil
+            notice = "✓ Morago 설정을 가져왔어요 (\(engineName))"
+        }
+    }
+    @Published var notice: String?
 
     /// 입력칸에 쓴 글을 현지 말투로
     func makeLocal() {
@@ -158,12 +179,13 @@ struct KeyboardView: View {
                     .background(Capsule().fill(Color.white))
             }
             Spacer()
-            Text(KeyboardAI.engineName).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(model.engineName).font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
 
     private var home: some View {
         VStack(spacing: 8) {
+            if let n = model.notice { Text(n).font(.system(size: 12)).foregroundStyle(purple) }
             if let e = model.error { Text(e).font(.system(size: 12)).foregroundStyle(.red).multilineTextAlignment(.center) }
             Text(model.inputPreview.isEmpty ? "입력칸이 비어 있어요 · 다른 키보드로 한국어를 쓰고 🌐로 돌아오세요" : "입력칸: \(model.inputPreview)")
                 .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)

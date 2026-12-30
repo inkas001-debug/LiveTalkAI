@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var keyTick = 0
     @State private var aiMessage: String?
     @State private var voiceTick = 0
+    @State private var kbMessage: String?
 
     var body: some View {
         Form {
@@ -32,9 +33,15 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Text("쓰는 법: 평소 키보드로 한국어 답장을 쓰고 🌐로 Morago 키보드로 바꾼 뒤 '현지 말로 바꾸기' → 골라서 누르면 입력칸의 글이 바뀝니다.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Text(SharedStore.available ? "✓ 키보드와 설정 공유됨 (언어·AI 키)" : "키보드와 설정 공유 안 됨 · 키보드는 영어·애플 AI로 동작합니다")
-                    .font(.footnote).foregroundStyle(SharedStore.available ? Color.purple : Color.orange)
+                Text("키보드 오른쪽 위가 '애플 AI'로 보이면: 아래 '키보드에 설정 보내기'를 누른 뒤 Morago 키보드를 열면 언어·AI 키를 가져갑니다.")
+                    .font(.footnote).foregroundStyle(Color.orange)
             }
+            Button("키보드에 설정 보내기 (언어·AI 키)") {
+                settings.syncShared()
+                UIPasteboard.general.string = SharedStore.exportString()
+                kbMessage = "보냈어요. 채팅 앱에서 Morago 키보드를 열면 자동으로 가져가고, 복사한 내용은 지워집니다."
+            }
+            if let kbMessage { Text(kbMessage).font(.footnote).foregroundStyle(Color.purple) }
             Button("아이폰 설정 열기") {
                 if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
             }
