@@ -3,6 +3,7 @@ import AVFoundation
 import AVKit
 import Network
 import UIKit
+import SwiftUI
 import ReplayKit
 
 /// 🎧 내부 소리: 화면 기록(방송) 확장이 다른 앱 소리를 이 앱으로 보내 줌 (휴대폰 안 네트워크, 127.0.0.1)

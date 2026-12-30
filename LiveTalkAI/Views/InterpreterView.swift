@@ -619,18 +619,7 @@ struct InterpreterView: View {
             vm.errorMessage = nil
             Task { _ = await vm.checkLanguagePack() }
         }
-        .overlay(alignment: .topLeading) {
-            // PiP 자막 미리보기 (PiP는 화면에 있는 층에서만 시작할 수 있어서 작게 보여 둠)
-            if vm.internalMode && vm.isRunning {
-                PiPLayerView()
-                    .frame(width: 128, height: 56)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple.opacity(0.5)))
-                    .padding(8)
-                    .onTapGesture { SubtitlePiP.shared.start() }
-            }
-        }
-        .sheet(isPresented: $vm.showInternalGuide) { internalGuide.presentationDetents([.medium]) }
+        .modifier(InternalModeOverlay(vm: vm, guide: AnyView(internalGuide)))
         .packDownloader()
         .alert("번역 언어팩이 없습니다", isPresented: $vm.missingPack) {
             Button("내려받기") { PackDownloader.shared.request(from: settings.theirLang, to: settings.myLang) }
@@ -1012,5 +1001,28 @@ struct BigCardView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { dismiss() }
+    }
+}
+
+
+/// 🎧 내부 소리: PiP 자막 미리보기 + 화면 기록 시작 안내 (본문 식을 짧게 하려고 따로 둠)
+struct InternalModeOverlay: ViewModifier {
+    @ObservedObject var vm: InterpreterViewModel
+    let guide: AnyView
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topLeading) { preview }
+            .sheet(isPresented: $vm.showInternalGuide) { guide.presentationDetents([.medium]) }
+    }
+    @ViewBuilder private var preview: some View {
+        // PiP 자막 미리보기 (PiP는 화면에 있는 층에서만 시작할 수 있어서 작게 보여 둠)
+        if vm.internalMode && vm.isRunning {
+            PiPLayerView()
+                .frame(width: 128, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple.opacity(0.5)))
+                .padding(8)
+                .onTapGesture { SubtitlePiP.shared.start() }
+        }
     }
 }
