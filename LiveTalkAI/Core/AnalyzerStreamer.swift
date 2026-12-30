@@ -191,6 +191,12 @@ final class AnalyzerStreamer: Transcribing {
 
         try await analyzer.start(inputSequence: stream)
 
+        // 🎧 내부 소리: 마이크 대신 방송 확장이 보내 주는 소리
+        if ExternalAudio.active {
+            ExternalAudio.sink = { [feeder] b in feeder.feed(b) }
+            isRunning = true
+            return
+        }
         let input = engine.inputNode
         let micFormat = input.outputFormat(forBus: 0)
         guard micFormat.sampleRate > 0, micFormat.channelCount > 0 else { throw StreamerError.noInput }
@@ -232,6 +238,7 @@ final class AnalyzerStreamer: Transcribing {
 
     func stop() {
         runID += 1
+        if ExternalAudio.active { ExternalAudio.sink = nil }
         feeder.finish()
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)

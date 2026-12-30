@@ -174,6 +174,15 @@ final class SpeechStreamer {
         recognizer = rec
         self.onDevice = onDevice
 
+        // 🎧 내부 소리: 마이크 대신 방송 확장이 보내 주는 소리
+        if ExternalAudio.active {
+            let sink = self.sink
+            ExternalAudio.sink = { b in sink.append(b) }
+            isRunning = true
+            errorCount = 0
+            startTask()
+            return
+        }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw StreamerError.noInput }
@@ -233,6 +242,7 @@ final class SpeechStreamer {
         currentRequest?.endAudio()
         currentRequest = nil
         sink.set(nil)
+        if ExternalAudio.active { ExternalAudio.sink = nil }
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
         isRunning = false

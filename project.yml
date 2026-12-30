@@ -21,6 +21,8 @@ targets:
     dependencies:
       - target: MoragoKeyboard
         embed: true
+      - target: MoragoBroadcast
+        embed: true
     info:
       path: LiveTalkAI/Info.plist
       properties:
@@ -30,6 +32,8 @@ targets:
         UILaunchScreen: {}
         UIUserInterfaceStyle: Light
         UIApplicationSupportsIndirectInputEvents: true
+        UIBackgroundModes:
+          - audio
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -72,6 +76,26 @@ targets:
         INFOPLIST_FILE: MoragoKeyboard/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: MoragoKeyboard/MoragoKeyboard.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+  MoragoBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MoragoBroadcast
+        excludes:
+          - "Info.plist"
+    dependencies:
+      - sdk: ReplayKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.inkas001.livetalkai.broadcast
+        PRODUCT_NAME: MoragoBroadcast
+        INFOPLIST_FILE: MoragoBroadcast/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
         CODE_SIGNING_ALLOWED: NO

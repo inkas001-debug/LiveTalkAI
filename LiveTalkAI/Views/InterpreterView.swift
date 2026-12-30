@@ -21,8 +21,24 @@ final class InterpreterViewModel: ObservableObject {
         let text: String
     }
 
-    @Published var lines: [Line] = []
-    @Published var partial = ""
+    @Published var lines: [Line] = [] { didSet { pipUpdate() } }
+    @Published var partial = "" { didSet { pipUpdate() } }
+    /// 🎧 내부 소리 (다른 앱 소리: 화면 기록 확장이 보내 줌) / 🎤 마이크
+    @Published var internalMode = false
+    @Published var internalConnected = false
+    @Published var showInternalGuide = false
+
+    private func pipUpdate() {
+        guard internalMode, isRunning else { return }
+        SubtitlePiP.shared.update(lines: lines.suffix(2).map { ($0.original, $0.translated) }, partial: partial)
+    }
+
+    /// 내부 소리용 소리 설정: 다른 앱 소리를 멈추지 않고(섞어서) 뒤에서도 계속 동작
+    private func configureInternalAudio() throws {
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        try s.setActive(true)
+    }
     @Published var partialTranslation = ""
     @Published var isRunning = false
     @Published var myTurn = false
@@ -98,7 +114,20 @@ final class InterpreterViewModel: ObservableObject {
             MainActor.assumeIsolated { self?.stop() }
         }
         do {
-            routeInfo = try AudioRouteManager.configure(micMode: settings.micMode)
+            if internalMode {
+                try configureInternalAudio()
+                ExternalAudio.active = true
+                InternalAudioServer.shared.onState = { [weak self] on in
+                    self?.internalConnected = on
+                    self?.hint = on ? "🎧 영상 소리를 받는 중 · 유튜브·틱톡으로 가면 PiP 자막이 떠요" : "🎧 '화면 기록 시작'을 눌러 주세요"
+                }
+                InternalAudioServer.shared.start()
+                SubtitlePiP.shared.prepare()
+                showInternalGuide = true
+            } else {
+                ExternalAudio.active = false
+                routeInfo = try AudioRouteManager.configure(micMode: settings.micMode)
+            }
             myTurn = false
             try await startRecognizer()
             Speaker.shared.pauseTarget = streamer
@@ -139,6 +168,13 @@ final class InterpreterViewModel: ObservableObject {
         Speaker.shared.stop()
         if isRunning { streamer.flushNow() }   // 말하던 문장까지 번역(글자만)
         streamer.stop()
+        if ExternalAudio.active {
+            ExternalAudio.active = false
+            InternalAudioServer.shared.stop()   // 연결이 끊기면 화면 기록도 끝남
+            SubtitlePiP.shared.stop()
+            internalConnected = false
+            showInternalGuide = false
+        }
         pendingLines.removeAll()
         isRunning = false
         myTurn = false
@@ -397,6 +433,7 @@ final class InterpreterViewModel: ObservableObject {
 
     private func speakResult(_ result: String, mine: Bool, to: Lang, id: UUID) {
         guard isRunning else { return }   // 중지·뒤로가기 후에는 읽지 않음
+        if internalMode { return }        // 영상 자막은 소리로 읽지 않음 (영상 소리와 겹침)
         if mine {
             if settings.showCardForMine { bigCard = BigCard(text: result) }
             if settings.speakMine {
@@ -582,6 +619,18 @@ struct InterpreterView: View {
             vm.errorMessage = nil
             Task { _ = await vm.checkLanguagePack() }
         }
+        .overlay(alignment: .topLeading) {
+            // PiP 자막 미리보기 (PiP는 화면에 있는 층에서만 시작할 수 있어서 작게 보여 둠)
+            if vm.internalMode && vm.isRunning {
+                PiPLayerView()
+                    .frame(width: 128, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple.opacity(0.5)))
+                    .padding(8)
+                    .onTapGesture { SubtitlePiP.shared.start() }
+            }
+        }
+        .sheet(isPresented: $vm.showInternalGuide) { internalGuide.presentationDetents([.medium]) }
         .packDownloader()
         .alert("번역 언어팩이 없습니다", isPresented: $vm.missingPack) {
             Button("내려받기") { PackDownloader.shared.request(from: settings.theirLang, to: settings.myLang) }
@@ -811,16 +860,31 @@ struct InterpreterView: View {
 
                 Spacer()
 
-                Button {
-                    vm.toggleRunning()
+                // 누르기: 시작/멈춤 · 길게 누르기: 🎤 마이크 / 🎧 내부 소리(다른 앱 소리)
+                Menu {
+                    Button { vm.internalMode = false } label: {
+                        Label("🎤 마이크" + (vm.internalMode ? "" : "  ✓"), systemImage: "mic")
+                    }
+                    Button { vm.internalMode = true } label: {
+                        Label("🎧 내부 소리 (유튜브·틱톡 등)" + (vm.internalMode ? "  ✓" : ""), systemImage: "headphones")
+                    }
                 } label: {
-                    Image(systemName: vm.isRunning ? "pause.fill" : "mic.fill")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 52, height: 52)
-                        .background(Circle().fill(Color(red: 0.55, green: 0.33, blue: 0.93)))
-                        .shadow(color: Color.purple.opacity(0.3), radius: 6, y: 2)
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: vm.isRunning ? "pause.fill" : (vm.internalMode ? "headphones" : "mic.fill"))
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(Color.white)
+                            .frame(width: 52, height: 52)
+                            .background(Circle().fill(Color(red: 0.55, green: 0.33, blue: 0.93)))
+                            .shadow(color: Color.purple.opacity(0.3), radius: 6, y: 2)
+                        Text(vm.internalMode ? "🎧" : "🎤").font(.system(size: 10))
+                            .frame(width: 18, height: 18).background(Circle().fill(Color.white))
+                            .offset(x: 4, y: -4)
+                    }
+                } primaryAction: {
+                    if vm.isRunning && vm.internalMode && !vm.internalConnected { vm.showInternalGuide = true; return }
+                    vm.toggleRunning()
                 }
+                .disabled(vm.isRunning && false)
 
                 Spacer()
 
@@ -853,6 +917,30 @@ struct InterpreterView: View {
             .padding(.horizontal, isRoot ? 24 : 44)
         }
         .padding(.bottom, 6)
+    }
+
+    /// 🎧 내부 소리 시작 안내: 화면 기록(방송) 시작 버튼
+    private var internalGuide: some View {
+        VStack(spacing: 14) {
+            Text("🎧 영상 소리 번역").font(.headline)
+            if vm.internalConnected {
+                Text("✓ 영상 소리를 받고 있어요").foregroundStyle(Color.purple).font(.subheadline.bold())
+                Text("이제 유튜브·틱톡·X로 가서 영상을 틀면, 작은 PiP 창에 자막이 떠요. PiP 창은 끌어서 옮기거나 크기를 바꿀 수 있어요.")
+                    .font(.footnote).multilineTextAlignment(.center)
+                Button("PiP 자막 지금 띄우기") { SubtitlePiP.shared.start(); vm.showInternalGuide = false }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Text("1. 아래 동그란 버튼을 누르고 '방송 시작'을 눌러 주세요 (Morago 자막이 골라져 있어요)")
+                    .font(.footnote)
+                BroadcastPicker().frame(width: 64, height: 64)
+                    .background(Circle().fill(Color.purple.opacity(0.15)))
+                Text("2. 3초 뒤 녹화가 시작되면 유튜브·틱톡으로 가서 영상을 틀어 주세요.\n3. 끌 때는 Morago에서 멈추거나, 상단의 빨간 녹화 표시를 눌러 끄세요.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text("넷플릭스처럼 녹화를 막는 앱은 소리가 들어오지 않아요. 자막은 소리로 읽지 않아요.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(24)
     }
 
     private func circleButton(_ icon: String, action: @escaping () -> Void) -> some View {
