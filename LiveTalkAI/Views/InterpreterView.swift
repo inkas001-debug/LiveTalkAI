@@ -309,6 +309,9 @@ final class InterpreterViewModel: ObservableObject {
             let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue)
             MainActor.assumeIsolated {
                 guard let self, self.isRunning else { return }
+                // 🎧 내부 소리는 화면 기록으로 받으므로 이어폰·스피커가 바뀌어도 다시 시작할 필요 없음
+                // (다시 시작하면 PiP 자막 창이 닫혔음)
+                if self.internalMode { return }
                 if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable {
                     self.restart()
                 } else {
@@ -1024,6 +1027,26 @@ struct InternalModeOverlay: ViewModifier {
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple.opacity(0.5)))
                 .padding(8)
                 .onTapGesture { SubtitlePiP.shared.start() }
+                .overlay(alignment: .bottomLeading) { pipControls.offset(x: 8, y: 40) }
         }
+    }
+    /// PiP 창 크기 조절: 줄 수(창 높이)와 글자 크기
+    private var pipControls: some View {
+        HStack(spacing: 6) {
+            Menu {
+                Button("작게 · 1줄") { pip.pairs = 1; bump += 1 }
+                Button("보통 · 2줄") { pip.pairs = 2; bump += 1 }
+                Button("크게 · 3줄") { pip.pairs = 3; bump += 1 }
+            } label: { chip("창 \(pip.pairs)줄") }
+            Button { pip.scale = max(0.7, pip.scale - 0.15); bump += 1 } label: { chip("가−") }
+            Button { pip.scale = min(1.6, pip.scale + 0.15); bump += 1 } label: { chip("가+") }
+        }
+        .id(bump)
+    }
+    private var pip: SubtitlePiP { SubtitlePiP.shared }
+    @State private var bump = 0
+    private func chip(_ t: String) -> some View {
+        Text(t).font(.caption.bold()).padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Color.purple.opacity(0.15), in: Capsule()).foregroundStyle(.purple)
     }
 }

@@ -110,7 +110,18 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
     var onMessage: ((String) -> Void)?
     private var possibleObs: NSKeyValueObservation?
 
-    private let size = CGSize(width: 960, height: 420)
+    /// PiP 창 모양: 보여 줄 줄 수(1~3쌍)와 글자 배율 — 그림 비율이 바뀌면 PiP 창 크기도 따라 바뀜
+    var pairs: Int = max(1, min(3, UserDefaults.standard.object(forKey: "pip.pairs") as? Int ?? 2)) {
+        didSet { UserDefaults.standard.set(pairs, forKey: "pip.pairs"); resized() }
+    }
+    var scale: CGFloat = CGFloat(UserDefaults.standard.object(forKey: "pip.scale") as? Double ?? 1.0) {
+        didSet { UserDefaults.standard.set(Double(scale), forKey: "pip.scale"); resized() }
+    }
+    private var size: CGSize {
+        let line = 40 * scale
+        return CGSize(width: 960, height: max(160, CGFloat(pairs) * (line * 2 + 20) + 50))
+    }
+    private func resized() { layer.flush(); render() }
 
     func prepare() {
         guard controller == nil, AVPictureInPictureController.isPictureInPictureSupported() else { return }
@@ -154,11 +165,14 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
     }
 
     func update(lines: [(String, String)], partial: String) {
-        lastLines = Array(lines.suffix(2)); lastPartial = partial
+        lastLines = Array(lines.suffix(3)); lastPartial = partial
         render()
     }
 
     private func render() {
+        let size = self.size
+        let shown = Array(lastLines.suffix(lastPartial.isEmpty ? pairs : max(0, pairs - 1)))
+        let big = 34 * scale, small = 28 * scale
         let img = UIGraphicsImageRenderer(size: size).image { ctx in
             UIColor(white: 0.08, alpha: 1).setFill(); ctx.fill(CGRect(origin: .zero, size: size))
             var y: CGFloat = 24
@@ -169,24 +183,24 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
                                      attributes: [.font: font, .foregroundColor: color], context: nil)
                 y += r.height + 6
             }
-            if lastLines.isEmpty && lastPartial.isEmpty {
-                draw("📺 Morago 자막 · 영상 소리를 기다리는 중…", .systemFont(ofSize: 34, weight: .medium), .lightGray)
+            if shown.isEmpty && lastPartial.isEmpty {
+                draw("📺 Morago 자막 · 영상 소리를 기다리는 중…", .systemFont(ofSize: big, weight: .medium), .lightGray)
             }
-            for (i, l) in lastLines.enumerated() {
-                let now = i == lastLines.count - 1 && lastPartial.isEmpty
-                draw(l.0, .systemFont(ofSize: now ? 34 : 28, weight: now ? .bold : .regular),
+            for (i, l) in shown.enumerated() {
+                let now = i == shown.count - 1 && lastPartial.isEmpty
+                draw(l.0, .systemFont(ofSize: now ? big : small, weight: now ? .bold : .regular),
                      now ? UIColor(red: 1, green: 0.88, blue: 0.4, alpha: 1) : .gray)
-                draw(l.1, .systemFont(ofSize: now ? 34 : 28, weight: now ? .bold : .regular), now ? .white : .lightGray)
+                draw(l.1, .systemFont(ofSize: now ? big : small, weight: now ? .bold : .regular), now ? .white : .lightGray)
                 y += 8
             }
-            if !lastPartial.isEmpty { draw(lastPartial, .systemFont(ofSize: 34, weight: .bold), UIColor(red: 1, green: 0.88, blue: 0.4, alpha: 1)) }
+            if !lastPartial.isEmpty { draw(lastPartial, .systemFont(ofSize: big, weight: .bold), UIColor(red: 1, green: 0.88, blue: 0.4, alpha: 1)) }
         }
-        guard let pb = pixelBuffer(from: img), let sb = sampleBuffer(pb) else { return }
+        guard let pb = pixelBuffer(from: img, size: size), let sb = sampleBuffer(pb) else { return }
         if layer.status == .failed { layer.flush() }
         layer.enqueue(sb)
     }
 
-    private func pixelBuffer(from img: UIImage) -> CVPixelBuffer? {
+    private func pixelBuffer(from img: UIImage, size: CGSize) -> CVPixelBuffer? {
         var pb: CVPixelBuffer?
         let attrs = [kCVPixelBufferCGImageCompatibilityKey: true, kCVPixelBufferCGBitmapContextCompatibilityKey: true,
                      kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
