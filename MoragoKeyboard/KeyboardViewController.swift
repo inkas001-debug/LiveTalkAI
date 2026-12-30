@@ -120,15 +120,18 @@ final class KeyboardModel: ObservableObject {
     func insert(_ text: String, replace: Bool) {
         guard let p = proxy() else { return }
         if replace {
+            // 한글 키보드에서 아직 조합 중인 글자(밑줄·파란 글자)를 먼저 확정해야 지워짐
+            p.unmarkText()
             let after = p.documentContextAfterInput ?? ""
             if !after.isEmpty { p.adjustTextPosition(byCharacterOffset: after.count) }
-            var n = (p.documentContextBeforeInput ?? "").count
-            // 앞 글이 길면 몇 번에 나눠서 지움
-            var guardCount = 0
-            while n > 0 && guardCount < 40 {
+            // 입력칸의 글을 지움 (앱이 앞 글을 한 번에 다 알려 주지 않을 수 있어서, 남은 글이 줄어드는 동안만 반복)
+            var last = Int.max
+            var tries = 0
+            while tries < 30 {
+                let n = (p.documentContextBeforeInput ?? "").count
+                if n == 0 || n >= last { break }
                 for _ in 0..<n { p.deleteBackward() }
-                n = (p.documentContextBeforeInput ?? "").count
-                guardCount += 1
+                last = n; tries += 1
             }
         }
         p.insertText(text)
