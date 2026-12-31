@@ -667,13 +667,32 @@ struct InterpreterView: View {
             }
             ToolbarItem(placement: .principal) { languageBar }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                // AI 로 최종 번역 다듬기 켜기/끄기
-                Button {
-                    toggleAI()
+                // AI 메뉴: AI 다듬기 켜기/끄기 + 음성 메시지 듣기 + 자막 복사·내보내기
+                Menu {
+                    Button { toggleAI() } label: {
+                        Label(settings.aiRefine ? "AI 다듬기 끄기" : "AI 다듬기 켜기", systemImage: "sparkles")
+                    }
+                    Divider()
+                    Button { vm.stop(); showVoiceMessage = true } label: {
+                        Label("음성 메시지 듣기", systemImage: "waveform.badge.mic")
+                    }
+                    Divider()
+                    Button {
+                        UIPasteboard.general.string = vm.originalText
+                        showToast("\(settings.theirLang.name) 자막을 복사했습니다")
+                    } label: {
+                        Label("\(settings.theirLang.name) 자막 복사", systemImage: "doc.on.doc")
+                    }
+                    .disabled(vm.lines.isEmpty && vm.partial.isEmpty)
+                    ShareLink(item: vm.transcriptText) {
+                        Label("자막 내보내기", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(vm.lines.isEmpty)
                 } label: {
                     HStack(spacing: 2) {
                         Image(systemName: "sparkles").font(.system(size: 11))
                         Text("AI").font(.system(size: 12, weight: .bold))
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
