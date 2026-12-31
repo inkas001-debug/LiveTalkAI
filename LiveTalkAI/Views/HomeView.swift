@@ -89,6 +89,8 @@ struct HomeView: View {
 
     /// 마이크·스피커를 모두 놓아서 다른 앱(Gemini 음성 모드 등)이 바로 쓸 수 있게 함
     private func releaseAudio() {
+        // 🎧 내부 소리 통역 중이면 유튜브로 가도 계속 들어야 함 (여기서 끄는 바람에 PiP가 사라졌음)
+        if interpreter.isRunning && interpreter.internalMode { return }
         interpreter.stop()
         conversation.cancelListening()
         smartTalk.cancelListening()
