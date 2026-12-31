@@ -127,7 +127,8 @@ final class GlassesManager: NSObject, ObservableObject {
 
     /// 진단: 안경이 가진 블루투스 서비스와, 명령에 대한 응답을 기록에 남김
     func diagnose() {
-        guard let p = central.connectedPeripheral else { add("진단: 연결된 안경 없음"); return }
+        let p: CBPeripheral? = central.connectedPeripheral
+        guard let p else { add("진단: 연결된 안경 없음"); return }
         add("진단 시작 · 상태 \(p.state.rawValue) · 명령 가능 \(QCSDKCmdCreator.isPeripheralFreeNow() ? "예" : "아니오(바쁨)")")
         for s in p.services ?? [] {
             let ch = (s.characteristics ?? []).map { $0.uuid.uuidString.suffix(4) }.joined(separator: ",")
