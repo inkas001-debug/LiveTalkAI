@@ -139,6 +139,7 @@ final class ChatViewModel: ObservableObject {
         GlassesManager.shared.onWake = { [weak self] in
             guard let self, !self.listening, !self.busy else { return }
             self.glassesMic = true
+            self.wakeMode = true
             self.toggleListening()
         }
         streamer.silenceInterval = 1.5
@@ -154,7 +155,33 @@ final class ChatViewModel: ObservableObject {
         !busy && (!input.trimmed.isEmpty || !attachments.isEmpty)
     }
 
+    /// 안경 "Hey Cyan"으로 시작한 듣기: 한 문장 끝나면 자동으로 보냄
+    var wakeMode = false
+
+    /// 질문이 눈앞의 것을 묻는지 (그러면 안경으로 사진을 찍어 같이 보냄)
+    static func looksVisual(_ t: String) -> Bool {
+        let keys = ["보여", "보이", "봐", "뭐야", "뭐지", "이거", "이건", "저거", "앞에", "사진", "읽어", "번역", "글자", "무슨", "어떤", "what", "look", "see", "read"]
+        let s = t.lowercased()
+        return keys.contains { s.contains($0) }
+    }
+
     func send() {
+        guard canSend else { return }
+        let g = GlassesManager.shared
+        if g.connected && g.sessionActive && attachments.isEmpty && Self.looksVisual(input) {
+            busy = true
+            g.captureForChat { [weak self] img in
+                guard let self else { return }
+                if let img { self.attachments = [img] }
+                self.busy = false
+                self.sendNow()
+            }
+            return
+        }
+        sendNow()
+    }
+
+    private func sendNow() {
         guard canSend else { return }
         let text = input.trimmed
         let images = attachments
@@ -177,6 +204,7 @@ final class ChatViewModel: ObservableObject {
                                                            hasImages: !jpegs.isEmpty)
                 let m = Message(role: "assistant", text: reply.trimmed)
                 messages.append(m)
+                GlassesManager.shared.endSession()
                 if settings.speakChatReply { play(m) }
             } catch {
                 messages.append(Message(role: "assistant", text: "⚠️ " + error.localizedDescription, isError: true))
@@ -268,6 +296,11 @@ final class ChatViewModel: ObservableObject {
     private func appendDictation(_ text: String) {
         input = input.isEmpty ? text : input + " " + text
         partial = ""
+        if wakeMode && !text.trimmed.isEmpty {
+            wakeMode = false
+            stopListening()
+            send()
+        }
     }
 
     static func plainText(_ markdown: String) -> String {

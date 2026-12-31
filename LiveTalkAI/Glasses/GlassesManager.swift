@@ -27,6 +27,25 @@ final class GlassesManager: ObservableObject {
     @Published private(set) var log: [String] = []
     @Published private(set) var waitingPhoto = false
     @Published private(set) var progress: Double = 0
+    /// 안경이 AI 대화 중 (이때만 AI 사진을 받아 줌)
+    @Published private(set) var sessionActive = false
+    private var photoWaiter: ((UIImage?) -> Void)?
+
+    /// AI 대화 중 사진을 찍어 받아 옴 (대화 질문에 사진이 필요할 때)
+    func captureForChat(_ done: @escaping (UIImage?) -> Void) {
+        guard connected, sessionActive else { done(nil); return }
+        photoWaiter = done
+        waitingPhoto = true
+        add("🤖 질문에 맞춰 AI 사진 찍기")
+        link?.captureInSession()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, let w = self.photoWaiter else { return }
+            self.photoWaiter = nil; self.waitingPhoto = false
+            self.add("사진이 오지 않아서 글만 보냈어요"); w(nil)
+        }
+    }
+
+    func endSession() { link?.endSession() }
 
     /// AI 사진이 도착하면 (AI 대화에 넣기)
     var onAIImage: ((UIImage) -> Void)?
@@ -72,13 +91,10 @@ final class GlassesManager: ObservableObject {
             self.progress = 0
             guard let img = UIImage(data: data) else { self.add("받은 사진을 열 수 없어요 (\(data.count)바이트)"); return }
             self.lastImage = img
-            self.onAIImage?(img)
+            if let w = self.photoWaiter { self.photoWaiter = nil; w(img) } else { self.onAIImage?(img) }
         }
-        l.onVoiceStart = { [weak self] in
-            self?.onWake?()
-            // 음성은 아이폰(블루투스 마이크)으로 들으므로 안경 쪽 음성 보내기는 곧 끝냄
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self?.link?.endVoice() }
-        }
+        l.onVoiceStart = { [weak self] in self?.onWake?() }
+        l.onSession = { [weak self] on in self?.sessionActive = on }
         add("블루투스 준비")
     }
 
@@ -142,10 +158,11 @@ final class GlassesManager: ObservableObject {
     /// AI 사진: 안경이 찍어서 블루투스로 바로 보내 줌 → AI 대화에 넣음
     func takeAIPhoto() {
         guard connected else { add("먼저 안경을 연결해 주세요"); return }
-        waitingPhoto = true
         progress = 0
         add("🤖 AI 사진 요청")
         link?.capturePhoto()
+        guard sessionActive else { return }   // 대화가 아니면 Hey Cyan을 기다림
+        waitingPhoto = true
         photoTimeout?.cancel()
         let w = DispatchWorkItem { [weak self] in
             guard let self, self.waitingPhoto else { return }

@@ -61,12 +61,13 @@ struct GlassesView: View {
                     .disabled(!g.connected)
                     Button { g.takePhoto() } label: { Label("사진 찍기 (안경에 저장)", systemImage: "camera") }
                         .disabled(!g.connected)
+                    if g.sessionActive { Text("🟣 AI 대화 중 · 지금 누르면 바로 찍어요").font(.caption).foregroundStyle(.purple) }
                     if let img = g.lastImage {
                         Image(uiImage: img).resizable().scaledToFit().frame(maxHeight: 200)
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                 } header: { Text("카메라 시험") } footer: {
-                    Text("'AI 사진'은 안경이 찍은 사진을 블루투스로 바로 받아 AI 대화에 넣어요(약 30KB, 2~3초). 안경에 \"Hey Cyan\"이라고 말하면 AI 대화가 안경 마이크로 듣기 시작해요. 사진이 오지 않으면 아래 기록을 보여 주세요.")
+                    Text("안경은 'AI 대화 중'일 때만 사진을 보내 줘요. 'AI 사진'을 누른 뒤 안경에 \"Hey Cyan\"이라고 말하면 바로 찍어서 대화에 넣어요. AI 대화 화면에서 \"Hey Cyan, 이거 뭐야?\"처럼 물으면 알아서 찍어 같이 물어봐요.")
                 }
 
                 Section("기록") {

@@ -91,33 +91,38 @@ final class HK01Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     // MARK: 명령
 
-    /// AI 사진: 안경이 찍어서 블루투스로 바로 보내 줌
-    /// HeyCyan 앱은 'AI 대화 중(3c)' 상태에서만 이 명령을 보냈음 → 대화 시작 신호를 먼저 보내고,
-    /// 사진이 안 오면 다른 순서로 다시 시도 (기록에 어느 순서가 됐는지 남김)
+    /// AI 대화 중인지 (안경이 Hey Cyan·버튼으로 시작, 끝나면 안경이 3c 01 00을 보냄)
+    private(set) var sessionActive = false
+    var onSession: ((Bool) -> Void)?
+    /// 대화가 시작되면 바로 AI 사진을 찍을지
+    var pendingCapture = false
+
+    /// AI 사진: 안경은 'AI 대화 중'일 때만 받아 줌 (기록으로 확인).
+    /// 대화 중이면 바로 찍고, 아니면 다음 "Hey Cyan" 때 찍음
     func capturePhoto() {
-        photoArrived = false
-        attempt(0)
+        if sessionActive { captureInSession() } else {
+            pendingCapture = true
+            log("안경에 \"Hey Cyan\"이라고 말하면 바로 찍어요")
+        }
     }
-    private var photoArrived = false
-    private let captureSteps: [(String, [[UInt8]])] = [
-        ("A: 대화 시작 → 생각 중 → 사진", [[0x00, 0x3c, 0x01, 0x01], [0x00, 0x3c, 0x05, 0x01], [0x00, 0x3c, 0x04, 0x00, 0x01, 0x01]]),
-        ("B: 대화 응답 → 사진", [[0x00, 0x3c, 0x01, 0x00], [0x00, 0x3c, 0x02, 0x00], [0x00, 0x3c, 0x04, 0x00, 0x01, 0x01]]),
-        ("C: 생각 중 표시 → 사진", [[0x00, 0x3c, 0x08, 0x01], [0x00, 0x3c, 0x04, 0x00, 0x01, 0x01], [0x00, 0x3c, 0x08, 0x02]]),
-    ]
-    private func attempt(_ i: Int) {
-        guard i < captureSteps.count, !photoArrived else { return }
-        let (name, cmds) = captureSteps[i]
-        log("시도 \(name)")
-        for (k, c) in cmds.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 0.35) { [weak self] in
-                guard let self, !self.photoArrived else { return }
-                self.send(magic: 0xea, c)
-            }
+
+    /// 대화 중 사진: 듣기 끝 → 음성 받기 끝 → 사진 찍어 보내기 (HeyCyan 앱과 같은 순서)
+    func captureInSession() {
+        pendingCapture = false
+        send(magic: 0xea, [0x00, 0x3c, 0x02, 0x00])
+        if let k = voiceKey { dataWrite(Data([0xa3]) + k + Data([0x03])) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.send(magic: 0xea, [0x00, 0x3c, 0x04, 0x00, 0x01, 0x01])
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            guard let self, !self.photoArrived, self.fileKey == nil else { return }
-            self.attempt(i + 1)
-        }
+    }
+
+    /// 대화 끝내기 (답을 다 한 뒤)
+    func endSession() {
+        guard sessionActive else { return }
+        send(magic: 0xea, [0x00, 0x3c, 0x08, 0x02])
+        send(magic: 0xea, [0x00, 0x3c, 0x02, 0x01])
+        if let k = voiceKey { dataWrite(Data([0xa3]) + k + Data([0x06])) }
+        voiceKey = nil
     }
 
     /// 사진 찍기 (안경 안에 저장)
@@ -225,9 +230,25 @@ final class HK01Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             // AI 사진 응답 등은 기록으로만
             log("← \(frame.hex)")
             // 안경이 AI 대화를 시작함(Hey Cyan·버튼): ea 00 04 00 3c 01 01 → 앱이 3c 01 00 으로 답함
-            if f.count >= 7, f[0] == 0xea, f[3] == 0x00, f[4] == 0x3c, f[5] == 0x01, f[6] == 0x01 {
-                send(magic: 0xea, [0x00, 0x3c, 0x01, 0x00])
-                onVoiceStart?()
+            if f.count >= 7, f[0] == 0xea, f[3] == 0x00, f[4] == 0x3c, f[5] == 0x01 {
+                if f[6] == 0x01 {
+                    sessionActive = true
+                    onSession?(true)
+                    log("🟣 AI 대화 시작")
+                    send(magic: 0xea, [0x00, 0x3c, 0x01, 0x00])
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                        self?.send(magic: 0xea, [0x00, 0x3c, 0x05, 0x01])
+                    }
+                    if pendingCapture {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.captureInSession() }
+                    } else {
+                        onVoiceStart?()
+                    }
+                } else if f[6] == 0x00 && sessionActive {
+                    sessionActive = false
+                    onSession?(false)
+                    log("AI 대화 끝 (안경)")
+                }
             }
         }
     }
@@ -249,15 +270,12 @@ final class HK01Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             let size = Int(b[9]) << 24 | Int(b[10]) << 16 | Int(b[11]) << 8 | Int(b[12])
             dataWrite(Data([0xa3]) + key + Data([0x01]))
             if kind == 0x0002 {
-                photoArrived = true
-                log("✓ 사진 신호 옴 (이 순서가 맞아요)")
                 fileKey = key; fileSize = size; fileData = Data(); fileIsPhoto = true
                 log("📷 사진 받는 중 (\(size / 1024)KB)")
                 onProgress?(0, size)
             } else {
                 voiceKey = key
                 log("🎙 안경이 음성을 보내기 시작함")
-                onVoiceStart?()
             }
         case 0xa4 where b.count > 8:
             let key = Data(b[1..<5])
