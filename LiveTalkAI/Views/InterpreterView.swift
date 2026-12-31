@@ -118,6 +118,7 @@ final class InterpreterViewModel: ObservableObject {
     }
 
     func start() async {
+        if VoiceMessage.shared.running { VoiceMessage.shared.stop() }
         errorMessage = nil
         guard await checkLanguagePack() else { return }
         guard await Permissions.requestMicAndSpeech() else {
@@ -516,6 +517,7 @@ struct InterpreterView: View {
     @State private var toastText: String?
     /// 통역 중에는 위·아래 버튼을 숨기고, 화면을 만지면 잠깐 보여 줌
     @State private var controlsVisible = true
+    @State private var showVoiceMessage = false
     @State private var hideTask: Task<Void, Never>?
 
     private let currentSize: CGFloat = 19   // 지금 들리는 문장
@@ -582,12 +584,19 @@ struct InterpreterView: View {
             }
         }
         .navigationBarBackButtonHidden(true)
+        .sheet(isPresented: $showVoiceMessage) { VoiceMessageView() }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if isRoot {
-                    Button { vm.stop(); open(.settings) } label: {
-                        Image(systemName: "gearshape").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
+                    HStack(spacing: 14) {
+                        Button { vm.stop(); open(.settings) } label: {
+                            Image(systemName: "gearshape").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
+                        }
+                        // 💬 채팅 음성 메시지 번역
+                        Button { vm.stop(); showVoiceMessage = true } label: {
+                            Image(systemName: "waveform.badge.mic").font(.title3.weight(.medium)).foregroundStyle(Color.purple)
+                        }
                     }
                 } else {
                     Button {

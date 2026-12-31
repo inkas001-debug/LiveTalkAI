@@ -91,6 +91,8 @@ struct HomeView: View {
     private func releaseAudio() {
         // 🎧 내부 소리 통역 중이면 유튜브로 가도 계속 들어야 함 (여기서 끄는 바람에 PiP가 사라졌음)
         if interpreter.isRunning && interpreter.internalMode { return }
+        // 음성 메시지 듣기 중이면 채팅 앱으로 가도 계속 들어야 함
+        if VoiceMessage.shared.running { return }
         interpreter.stop()
         conversation.cancelListening()
         smartTalk.cancelListening()

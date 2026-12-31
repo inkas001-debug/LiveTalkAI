@@ -1,0 +1,322 @@
+import Foundation
+import AVFoundation
+import Speech
+import UIKit
+import UserNotifications
+
+/// 채팅 앱(탠덤·헬로톡 등)의 음성 메시지를 듣고 번역
+/// - 스피커 모드: 아이폰 마이크로 들음 (음성 메시지를 스피커로 재생)
+/// - 이어폰 모드: 화면 기록(방송) 확장이 보내 주는 앱 소리를 들음 (이어폰으로 들어도 됨)
+/// 말이 끝나면 알림으로 번역을 보여 주고, 원문을 복사해 둠 → Morago 키보드 '복사한 상대 메시지 번역 · 답장 추천'
+@MainActor
+final class VoiceMessage: ObservableObject {
+    static let shared = VoiceMessage()
+
+    enum Mode: String { case mic, broadcast }
+    struct Item: Identifiable {
+        let id = UUID()
+        let date = Date()
+        var original: String
+        var translated: String
+        var language: String
+    }
+
+    @Published private(set) var running = false
+    @Published private(set) var mode: Mode = .mic
+    @Published private(set) var status = ""
+    @Published private(set) var hearing = false
+    @Published private(set) var connected = false
+    @Published var items: [Item] = []
+
+    private let engine = AVAudioEngine()
+    private let silence = AVAudioPlayerNode()
+    private let collector = Collector()
+    private var interruptObs: NSObjectProtocol?
+
+    // MARK: 시작 / 멈춤
+
+    func start(_ m: Mode) {
+        stop()
+        mode = m
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        collector.reset(threshold: m == .mic ? 0.012 : 0.004)
+        collector.onSegment = { [weak self] samples, rate in
+            Task { @MainActor in self?.process(samples, rate: rate) }
+        }
+        collector.onLevel = { [weak self] speaking in
+            Task { @MainActor in if self?.hearing != speaking { self?.hearing = speaking } }
+        }
+        do {
+            let s = AVAudioSession.sharedInstance()
+            if m == .mic {
+                // 다른 앱이 음성을 재생해도 끊기지 않게 섞어서 씀
+                try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker])
+                try s.setActive(true)
+                let input = engine.inputNode
+                let fmt = input.outputFormat(forBus: 0)
+                guard fmt.sampleRate > 0 else { throw NSError(domain: "Morago", code: 1, userInfo: [NSLocalizedDescriptionKey: "마이크를 쓸 수 없어요"]) }
+                input.removeTap(onBus: 0)
+                let c = collector
+                input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { buf, _ in c.feed(buf) }
+                try engine.start()
+                status = "🎤 듣는 중 · 채팅 앱에서 음성 메시지를 스피커로 재생하세요"
+            } else {
+                // 앱이 뒤에서도 계속 돌도록 소리 없는 재생을 켜 둠
+                try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try s.setActive(true)
+                startSilence()
+                ExternalAudio.active = true
+                let c = collector
+                ExternalAudio.sink = { b in c.feed(b) }
+                InternalAudioServer.shared.onState = { [weak self] on in
+                    guard let self else { return }
+                    self.connected = on
+                    self.status = on ? "🎧 듣는 중 · 채팅 앱에서 음성 메시지를 재생하세요 (이어폰 OK)"
+                                     : "아래 동그란 버튼 → '방송 시작'을 눌러 주세요"
+                }
+                InternalAudioServer.shared.start()
+                status = "아래 동그란 버튼 → '방송 시작'을 눌러 주세요"
+            }
+            observeInterruptions()
+            running = true
+        } catch {
+            status = "시작하지 못했어요: \(error.localizedDescription)"
+            stop()
+        }
+    }
+
+    func stop() {
+        collector.flush()
+        if engine.isRunning { engine.stop() }
+        engine.inputNode.removeTap(onBus: 0)
+        silence.stop()
+        if mode == .broadcast || ExternalAudio.active {
+            ExternalAudio.active = false
+            ExternalAudio.sink = nil
+            InternalAudioServer.shared.onState = nil
+            InternalAudioServer.shared.stop()
+        }
+        connected = false
+        hearing = false
+        if running { status = "멈췄어요" }
+        running = false
+    }
+
+    private func startSilence() {
+        if !engine.attachedNodes.contains(silence) { engine.attach(silence) }
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+        engine.connect(silence, to: engine.mainMixerNode, format: fmt)
+        guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 44100) else { return }
+        buf.frameLength = 44100   // 0으로 채워진 1초
+        try? engine.start()
+        silence.scheduleBuffer(buf, at: nil, options: .loops)
+        silence.play()
+    }
+
+    private func observeInterruptions() {
+        guard interruptObs == nil else { return }
+        interruptObs = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0
+            MainActor.assumeIsolated {
+                guard let self, self.running, AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+                try? AVAudioSession.sharedInstance().setActive(true)
+                if !self.engine.isRunning { try? self.engine.start() }
+                if self.mode == .broadcast { self.silence.play() }
+            }
+        }
+    }
+
+    // MARK: 받아쓰기 + 번역
+
+    private func process(_ samples: [Float], rate: Double) {
+        let wav = Self.wav16k(samples, rate: rate)
+        status = "번역하는 중…"
+        Task {
+            let r = await transcribe(wav)
+            guard let r, !r.original.isEmpty else {
+                status = running ? "잘 안 들렸어요 · 다시 재생해 보세요" : status
+                return
+            }
+            items.insert(r, at: 0)
+            UIPasteboard.general.string = r.original
+            notify(r)
+            if running { status = "✓ 번역했어요 · 원문을 복사해 뒀어요" }
+        }
+    }
+
+    private func transcribe(_ wav: Data) async -> Item? {
+        let s = AppSettings.shared
+        if KeychainStore.hasKey(.gemini) {
+            if let r = try? await gemini(wav, model: s.translateModel(for: .gemini), to: s.myLang) { return r }
+        }
+        // 애플: 상대 언어로 받아쓰고 번역
+        guard let text = try? await appleRecognize(wav, locale: s.theirLang.speechLocale), !text.isEmpty else { return nil }
+        let tr = (try? await TranslationService.translate(text, from: s.theirLang, to: s.myLang, forward: true)) ?? ""
+        return Item(original: text, translated: tr, language: s.theirLang.name)
+    }
+
+    private func gemini(_ wav: Data, model: String, to: Lang) async throws -> Item? {
+        guard let key = KeychainStore.get(Engine.gemini.keychainKey)?.trimmed, !key.isEmpty else { return nil }
+        let prompt = """
+        This is a voice message from a chat app. Transcribe exactly what is said in its original language, then translate it into \(to.englishName).
+        Answer in exactly 3 plain lines, no other text:
+        LANG: language name in \(to.englishName)
+        TEXT: the transcription
+        TR: the translation
+        If there is no speech, answer only: NONE
+        """
+        let body: [String: Any] = [
+            "contents": [["role": "user", "parts": [
+                ["inline_data": ["mime_type": "audio/wav", "data": wav.base64EncodedString()]],
+                ["text": prompt],
+            ]]],
+        ]
+        let name = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+        var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(name):generateContent")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        req.timeoutInterval = 30
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cands = json["candidates"] as? [[String: Any]],
+              let content = cands.first?["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]] else { return nil }
+        let out = parts.compactMap { ($0["thought"] as? Bool) == true ? nil : $0["text"] as? String }.joined()
+        if out.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().hasPrefix("NONE") { return nil }
+        var lang = "", text = "", tr = ""
+        for raw in out.split(separator: "\n") {
+            let l = raw.trimmingCharacters(in: .whitespaces)
+            func val(_ p: String) -> String? {
+                l.uppercased().hasPrefix(p) ? String(l.dropFirst(p.count)).trimmingCharacters(in: .whitespaces) : nil
+            }
+            if let v = val("LANG:") { lang = v } else if let v = val("TEXT:") { text = v } else if let v = val("TR:") { tr = v }
+        }
+        guard !text.isEmpty else { return nil }
+        return Item(original: text, translated: tr, language: lang)
+    }
+
+    private func appleRecognize(_ wav: Data, locale: String) async throws -> String {
+        if SFSpeechRecognizer.authorizationStatus() != .authorized {
+            _ = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+        }
+        guard let rec = SFSpeechRecognizer(locale: Locale(identifier: locale)), rec.isAvailable else { return "" }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("voicemsg-\(UUID().uuidString).wav")
+        try wav.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let req = SFSpeechURLRecognitionRequest(url: url)
+        req.shouldReportPartialResults = false
+        return try await withCheckedThrowingContinuation { c in
+            let gate = ResumeGate()
+            rec.recognitionTask(with: req) { result, error in
+                if let result, result.isFinal {
+                    if gate.claim() { c.resume(returning: result.bestTranscription.formattedString) }
+                } else if let error {
+                    if gate.claim() { c.resume(throwing: error) }
+                }
+            }
+        }
+    }
+
+    private func notify(_ r: Item) {
+        let c = UNMutableNotificationContent()
+        c.title = r.translated.isEmpty ? "🎙 음성 메시지" : r.translated
+        c.body = (r.language.isEmpty ? "" : "[\(r.language)] ") + r.original + "\n📋 원문 복사됨 · 키보드에서 답장 추천"
+        c.sound = nil
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
+    }
+
+    // MARK: 소리 → 16 kHz 모노 WAV
+
+    static func wav16k(_ x: [Float], rate: Double) -> Data {
+        let ratio = rate / 16000
+        let n = max(0, Int(Double(x.count) / ratio))
+        var pcm = Data(capacity: n * 2)
+        for i in 0..<n {
+            let p = Double(i) * ratio
+            let j = Int(p), f = Float(p - Double(j))
+            let a = x[min(j, x.count - 1)], b = x[min(j + 1, x.count - 1)]
+            let v = max(-1, min(1, a + (b - a) * f))
+            var s = Int16(v * 32767).littleEndian
+            withUnsafeBytes(of: &s) { pcm.append(contentsOf: $0) }
+        }
+        var h = Data()
+        func u32(_ v: UInt32) { var le = v.littleEndian; withUnsafeBytes(of: &le) { h.append(contentsOf: $0) } }
+        func u16(_ v: UInt16) { var le = v.littleEndian; withUnsafeBytes(of: &le) { h.append(contentsOf: $0) } }
+        h.append(contentsOf: Array("RIFF".utf8)); u32(UInt32(36 + pcm.count)); h.append(contentsOf: Array("WAVE".utf8))
+        h.append(contentsOf: Array("fmt ".utf8)); u32(16); u16(1); u16(1); u32(16000); u32(32000); u16(2); u16(16)
+        h.append(contentsOf: Array("data".utf8)); u32(UInt32(pcm.count))
+        return h + pcm
+    }
+}
+
+/// 소리를 모으다가 말이 끝나면(조용한 1.3초) 한 덩어리로 넘김
+final class Collector: @unchecked Sendable {
+    var onSegment: (([Float], Double) -> Void)?
+    var onLevel: ((Bool) -> Void)?
+    private let lock = NSLock()
+    private var buf: [Float] = []
+    private var pre: [Float] = []
+    private var rate: Double = 16000
+    private var speaking = false
+    private var voiced = 0.0
+    private var quiet = 0.0
+    private var threshold: Float = 0.01
+
+    func reset(threshold t: Float) {
+        lock.lock(); defer { lock.unlock() }
+        buf = []; pre = []; speaking = false; voiced = 0; quiet = 0; threshold = t
+    }
+
+    func feed(_ b: AVAudioPCMBuffer) {
+        guard let ch = b.floatChannelData else { return }
+        let n = Int(b.frameLength), chans = Int(b.format.channelCount)
+        guard n > 0 else { return }
+        var mono = [Float](repeating: 0, count: n)
+        for c in 0..<chans { let p = ch[c]; for i in 0..<n { mono[i] += p[i] / Float(chans) } }
+        var sum: Float = 0
+        for v in mono { sum += v * v }
+        let rms = sqrt(sum / Float(n))
+        let dur = Double(n) / b.format.sampleRate
+
+        var out: ([Float], Double)?
+        var level: Bool?
+        lock.lock()
+        rate = b.format.sampleRate
+        let loud = rms > threshold
+        if speaking {
+            buf += mono
+            if loud { voiced += dur; quiet = 0 } else { quiet += dur }
+            let total = Double(buf.count) / rate
+            if quiet >= 1.3 || total >= 60 {
+                if voiced >= 0.4 { out = (buf, rate) }
+                buf = []; speaking = false; voiced = 0; quiet = 0
+                level = false
+            }
+        } else {
+            // 말 시작 앞 0.3초도 함께 담음
+            pre += mono
+            let keep = Int(rate * 0.3)
+            if pre.count > keep { pre.removeFirst(pre.count - keep) }
+            if loud {
+                speaking = true; buf = pre; pre = []; voiced = dur; quiet = 0
+                level = true
+            }
+        }
+        lock.unlock()
+        if let level { onLevel?(level) }
+        if let out { onSegment?(out.0, out.1) }
+    }
+
+    /// 멈출 때 말하던 중이면 그대로 넘김
+    func flush() {
+        lock.lock()
+        let out: ([Float], Double)? = (speaking && voiced >= 0.4) ? (buf, rate) : nil
+        buf = []; pre = []; speaking = false; voiced = 0; quiet = 0
+        lock.unlock()
+        if let out { onSegment?(out.0, out.1) }
+    }
+}
