@@ -108,6 +108,12 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
     private(set) var active = false
     var onActive: ((Bool) -> Void)?
     var onMessage: ((String) -> Void)?
+    /// PiP의 ⏯ 버튼
+    var onPlayPause: (() -> Void)?
+    var paused = false { didSet { controller?.invalidatePlaybackState(); render() } }
+    /// ⏪ 로 거슬러 올라간 문장 수 (0 = 최신)
+    private var offset = 0
+    private var offsetReset: DispatchWorkItem?
     private var possibleObs: NSKeyValueObservation?
 
     /// PiP 창 모양: 보여 줄 줄 수(1~3쌍)와 글자 배율 — 그림 비율이 바뀌면 PiP 창 크기도 따라 바뀜
@@ -129,7 +135,7 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
         let src = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
         let c = AVPictureInPictureController(contentSource: src)
         c.canStartPictureInPictureAutomaticallyFromInline = true
-        c.requiresLinearPlayback = true
+        c.requiresLinearPlayback = false   // ⏪ ⏩ 버튼을 '이전/다음 문장'으로 씀
         c.delegate = self
         controller = c
         possibleObs = c.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] c, _ in
@@ -165,13 +171,37 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
     }
 
     func update(lines: [(String, String)], partial: String) {
-        lastLines = Array(lines.suffix(3)); lastPartial = partial
+        lastLines = Array(lines.suffix(100)); lastPartial = partial
+        render()
+    }
+
+    /// 앱을 오가다 그림이 멈추면 다시 시작
+    func repairIfNeeded() {
+        if layer.status == .failed || layer.requiresFlushToResumeDecoding {
+            layer.flush()
+            render()
+        }
+    }
+
+    /// ⏪(-1) ⏩(+1): 이전/다음 문장. 8초 뒤 최신으로 돌아옴
+    func step(_ d: Int) {
+        let maxOff = max(0, lastLines.count - 1)
+        offset = d < 0 ? min(offset + 1, maxOff) : max(0, offset - 1)
+        offsetReset?.cancel()
+        if offset > 0 {
+            let w = DispatchWorkItem { [weak self] in self?.offset = 0; self?.render() }
+            offsetReset = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: w)
+        }
         render()
     }
 
     private func render() {
         let size = self.size
-        let shown = Array(lastLines.suffix(lastPartial.isEmpty ? pairs : max(0, pairs - 1)))
+        let end = max(0, lastLines.count - offset)
+        let live = offset == 0 ? lastPartial : ""
+        let shown = Array(lastLines[0..<end].suffix(live.isEmpty ? pairs : max(0, pairs - 1)))
+        let header: String? = paused ? "⏸ 일시정지 · ⏯ 누르면 다시 들어요" : (offset > 0 ? "⏪ \(offset)문장 전 · ⏩ 최신으로" : nil)
         let big = 34 * scale, small = 28 * scale
         let img = UIGraphicsImageRenderer(size: size).image { ctx in
             UIColor(white: 0.08, alpha: 1).setFill(); ctx.fill(CGRect(origin: .zero, size: size))
@@ -183,20 +213,21 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
                                      attributes: [.font: font, .foregroundColor: color], context: nil)
                 y += r.height + 6
             }
-            if shown.isEmpty && lastPartial.isEmpty {
-                draw("📺 Morago 자막 · 영상 소리를 기다리는 중…", .systemFont(ofSize: big, weight: .medium), .lightGray)
+            if let header { draw(header, .systemFont(ofSize: small * 0.85, weight: .semibold), UIColor(red: 0.75, green: 0.6, blue: 1, alpha: 1)) }
+            if shown.isEmpty && live.isEmpty {
+                draw("📺 Morago 자막 · 소리를 기다리는 중…", .systemFont(ofSize: big, weight: .medium), .lightGray)
             }
             for (i, l) in shown.enumerated() {
-                let now = i == shown.count - 1 && lastPartial.isEmpty
+                let now = i == shown.count - 1 && live.isEmpty && offset == 0
                 draw(l.0, .systemFont(ofSize: now ? big : small, weight: now ? .bold : .regular),
                      now ? UIColor(red: 1, green: 0.88, blue: 0.4, alpha: 1) : .gray)
                 draw(l.1, .systemFont(ofSize: now ? big : small, weight: now ? .bold : .regular), now ? .white : .lightGray)
                 y += 8
             }
-            if !lastPartial.isEmpty { draw(lastPartial, .systemFont(ofSize: big, weight: .bold), UIColor(red: 1, green: 0.88, blue: 0.4, alpha: 1)) }
+            if !live.isEmpty { draw(live, .systemFont(ofSize: big, weight: .bold), UIColor(red: 1, green: 0.88, blue: 0.4, alpha: 1)) }
         }
         guard let pb = pixelBuffer(from: img, size: size), let sb = sampleBuffer(pb) else { return }
-        if layer.status == .failed { layer.flush() }
+        if layer.status == .failed || layer.requiresFlushToResumeDecoding { layer.flush() }
         layer.enqueue(sb)
     }
 
@@ -231,15 +262,21 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
     }
 
     // MARK: 재생 대리자 (실시간이라 멈춤·건너뛰기 없음)
-    nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, setPlaying playing: Bool) {}
+    nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, setPlaying playing: Bool) {
+        Task { @MainActor in self.onPlayPause?() }
+    }
     nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ c: AVPictureInPictureController) -> CMTimeRange {
-        CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
+        // 유한한 범위여야 ⏪ ⏩ 버튼이 보임
+        CMTimeRange(start: .zero, duration: CMTime(seconds: 86_400, preferredTimescale: 1))
     }
     // '재생 중'으로 알리면 아이폰이 다른 영상(유튜브)을 멈추고, 유튜브가 다시 틀면 이 PiP를 닫았음.
     // 자막은 영상이 아니므로 '멈춤' 상태로 두고 그림만 계속 바꿈.
     nonisolated func pictureInPictureControllerIsPlaybackPaused(_ c: AVPictureInPictureController) -> Bool { true }
     nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
-    nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, skipByInterval skipInterval: CMTime) async {}
+    nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, skipByInterval skipInterval: CMTime) async {
+        let back = skipInterval.seconds < 0
+        await MainActor.run { self.step(back ? -1 : 1) }
+    }
 
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ c: AVPictureInPictureController) {
         Task { @MainActor in self.active = true; self.onActive?(true) }

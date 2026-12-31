@@ -269,7 +269,7 @@ final class VoiceMessage: ObservableObject {
         }
     }
 
-    private func transcribe(_ wav: Data) async -> Item? {
+    func transcribe(_ wav: Data) async -> Item? {
         let s = AppSettings.shared
         let e = AudioTranscriber.engine
         // OpenAI · DeepSeek: 받아쓰기 → 아이폰에서 언어 알아내기 → 번역(설정 엔진)
@@ -419,6 +419,9 @@ final class Collector: @unchecked Sendable {
     private var voiced = 0.0
     private var quiet = 0.0
     private var threshold: Float = 0.01
+    /// 한 덩어리 최대 길이(초)와 말이 끝났다고 볼 조용한 시간(초)
+    var maxSeconds = 60.0
+    var quietSeconds = 1.3
     /// 다시 듣기 중에는 받은 소리를 버림
     var paused: Bool { get { lock.lock(); defer { lock.unlock() }; return _paused } set { lock.lock(); _paused = newValue; lock.unlock() } }
     private var _paused = false
@@ -456,7 +459,7 @@ final class Collector: @unchecked Sendable {
             buf += mono
             if loud { voiced += dur; quiet = 0 } else { quiet += dur }
             let total = Double(buf.count) / rate
-            if quiet >= 1.3 || total >= 60 {
+            if quiet >= quietSeconds || total >= maxSeconds {
                 if voiced >= 0.6 { out = (buf, rate) }
                 buf = []; speaking = false; voiced = 0; quiet = 0
                 level = false
