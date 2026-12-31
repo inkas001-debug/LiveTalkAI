@@ -235,7 +235,9 @@ final class SubtitlePiP: NSObject, AVPictureInPictureSampleBufferPlaybackDelegat
     nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ c: AVPictureInPictureController) -> CMTimeRange {
         CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
     }
-    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ c: AVPictureInPictureController) -> Bool { false }
+    // '재생 중'으로 알리면 아이폰이 다른 영상(유튜브)을 멈추고, 유튜브가 다시 틀면 이 PiP를 닫았음.
+    // 자막은 영상이 아니므로 '멈춤' 상태로 두고 그림만 계속 바꿈.
+    nonisolated func pictureInPictureControllerIsPlaybackPaused(_ c: AVPictureInPictureController) -> Bool { true }
     nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {}
     nonisolated func pictureInPictureController(_ c: AVPictureInPictureController, skipByInterval skipInterval: CMTime) async {}
 

@@ -36,9 +36,23 @@ final class InterpreterViewModel: ObservableObject {
     /// 내부 소리용 소리 설정: 다른 앱 소리를 멈추지 않고(섞어서) 뒤에서도 계속 동작
     private func configureInternalAudio() throws {
         let s = AVAudioSession.sharedInstance()
-        try s.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        // 영상 재생 모드(moviePlayback)로 두면 아이폰이 Morago를 '영상 앱'으로 보고 유튜브를 멈췄음
+        try s.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try s.setActive(true)
+        if interruptObserver == nil {
+            // 유튜브가 소리를 가져가도 끝나면 조용히 다시 켬 (멈추지 않음)
+            interruptObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0
+                MainActor.assumeIsolated {
+                    guard let self, self.isRunning, self.internalMode,
+                          AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                }
+            }
+        }
     }
+    private var interruptObserver: NSObjectProtocol?
     @Published var partialTranslation = ""
     @Published var isRunning = false
     @Published var myTurn = false
