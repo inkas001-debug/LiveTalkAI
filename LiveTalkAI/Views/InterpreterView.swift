@@ -576,6 +576,10 @@ struct InterpreterView: View {
     /// 통역 중에는 위·아래 버튼을 숨기고, 화면을 만지면 잠깐 보여 줌
     @State private var controlsVisible = true
     @State private var showVoiceMessage = false
+    /// 보기 방식: tr 번역만 / both 원문+번역 / orig 원문만
+    @AppStorage("view.mode") private var viewMode = "tr"
+    @AppStorage("view.font") private var fontSize: Double = 19
+    @State private var following = true
     @State private var hideTask: Task<Void, Never>?
 
     private let currentSize: CGFloat = 19   // 지금 들리는 문장
@@ -590,29 +594,10 @@ struct InterpreterView: View {
 
     var body: some View {
         GeometryReader { geo in
-            Group {
-                if geo.size.width > geo.size.height {
-                    // 가로 화면: 왼쪽 원문 / 오른쪽 번역
-                    HStack(spacing: 0) {
-                        pane(original: true)
-                            .frame(width: geo.size.width * 0.5)
-                        sideDivider
-                        pane(original: false)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(translationFill)
-                    }
-                } else {
-                    // 세로 화면: 위 원문 / 아래 번역
-                    VStack(spacing: 0) {
-                        pane(original: true)
-                            .frame(height: geo.size.height * 0.47)
-                        glowDivider
-                        pane(original: false)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(translationFill)
-                    }
-                }
-            }
+            // 한 줄기 자막: 문장마다 원문(작게) + 번역(크게)을 붙여서 보여 줌
+            stream
+                .frame(maxWidth: geo.size.width > geo.size.height ? 760 : .infinity)
+                .frame(maxWidth: .infinity)
             // 가운데(자막)를 누르면 위·아래 숨김, 맨 위나 맨 아래를 누르면 다시 나타남
             .simultaneousGesture(
                 SpatialTapGesture().onEnded { value in
@@ -622,8 +607,21 @@ struct InterpreterView: View {
         }
         .overlay(alignment: .bottom) {
             controls
+                .padding(.top, 18)
+                .background(
+                    // 버튼 뒤는 반투명하게 가려서 자막과 겹쳐 보이지 않게
+                    LinearGradient(stops: [.init(color: translationFill.opacity(0), location: 0),
+                                           .init(color: translationFill.opacity(0.94), location: 0.35),
+                                           .init(color: translationFill, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .ignoresSafeArea(edges: .bottom)
+                        .allowsHitTesting(false)
+                )
                 .opacity(controlsVisible ? 1 : 0)
                 .allowsHitTesting(controlsVisible)
+        }
+        .overlay(alignment: .top) {
+            if controlsVisible { viewModeBar.transition(.opacity) }
         }
         .background(translationFill.ignoresSafeArea(edges: .bottom))
         .toolbar(controlsVisible ? .visible : .hidden, for: .navigationBar)
@@ -852,6 +850,163 @@ struct InterpreterView: View {
             .onChange(of: vm.partialTranslation) { scrollToEnd(proxy) }
             .onChange(of: vm.lines.last?.translated) { scrollToEnd(proxy) }
         }
+    }
+
+    // MARK: 한 줄기 자막
+
+    private let accent = Color(red: 0.49, green: 0.30, blue: 0.93)
+    private var currentFill: Color {
+        Color(UIColor { $0.userInterfaceStyle == .dark
+            ? UIColor(red: 0.27, green: 0.20, blue: 0.40, alpha: 1)
+            : UIColor(red: 0.90, green: 0.86, blue: 1.0, alpha: 1) })
+    }
+
+    /// 보기 방식 + 글자 크기 (버튼이 보일 때만)
+    private var viewModeBar: some View {
+        HStack(spacing: 8) {
+            Picker("보기", selection: $viewMode) {
+                Text("번역만").tag("tr")
+                Text("원문+번역").tag("both")
+                Text("원문만").tag("orig")
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 260)
+            Spacer(minLength: 4)
+            Button { fontSize = max(14, fontSize - 2) } label: { sizeChip("가−") }
+            Button { fontSize = min(32, fontSize + 2) } label: { sizeChip("가+") }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .background(.ultraThinMaterial)
+    }
+
+    private func sizeChip(_ t: String) -> some View {
+        Text(t).font(.system(size: 13, weight: .semibold)).foregroundStyle(accent)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Capsule().fill(Color(.systemBackground).opacity(0.8)))
+    }
+
+    private var stream: some View {
+        let live = !vm.partial.isEmpty || !vm.partialTranslation.isEmpty
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    Color.clear.frame(height: controlsVisible ? 44 : 4)
+                    if vm.lines.isEmpty && !live {
+                        Text("아래 보라색 버튼을 누르면\n들리는 말과 번역이 여기에 나타납니다.")
+                            .font(.system(size: fontSize))
+                            .lineSpacing(fontSize * 0.4)
+                            .foregroundStyle(Color(.systemGray2))
+                            .padding(.top, 30)
+                    }
+                    ForEach(Array(vm.lines.enumerated()), id: \.element.id) { index, line in
+                        let age = vm.lines.count - 1 - index
+                        lineBlock(line, isCurrent: age == 0 && !live, age: live ? age + 1 : age)
+                    }
+                    if live { liveBlock }
+                    Color.clear.frame(height: controlsVisible ? 150 : 40).id("end")
+                }
+                .padding(.horizontal, 18)
+            }
+            .scrollIndicators(.visible)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 80
+            } action: { _, atBottom in
+                if atBottom != following { following = atBottom }
+            }
+            .overlay(alignment: .bottom) {
+                if !following && !vm.lines.isEmpty {
+                    Button {
+                        following = true
+                        scrollToEnd(proxy)
+                    } label: {
+                        Label("최신으로", systemImage: "arrow.down")
+                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 16).padding(.vertical, 9)
+                            .background(Capsule().fill(accent).shadow(radius: 4, y: 2))
+                    }
+                    .padding(.bottom, controlsVisible ? 120 : 24)
+                    .transition(.opacity)
+                }
+            }
+            .onChange(of: vm.lines.count) { if following { scrollToEnd(proxy) } }
+            .onChange(of: vm.partial) { if following { scrollToEnd(proxy) } }
+            .onChange(of: vm.partialTranslation) { if following { scrollToEnd(proxy) } }
+            .onChange(of: vm.lines.last?.translated) { if following { scrollToEnd(proxy) } }
+            .onChange(of: controlsVisible) { if following { scrollToEnd(proxy) } }
+        }
+    }
+
+    /// 한 문장: 원문(작게·회색) + 번역(크게). 지금 문장은 연보라 띠 + 왼쪽 보라 막대
+    private func lineBlock(_ line: InterpreterViewModel.Line, isCurrent: Bool, age: Int) -> some View {
+        let speaking = line.id == vm.speakingLineID
+        let fade = age <= 2 ? 1.0 : max(0.5, 1.0 - Double(age - 2) * 0.12)
+        let main: Color = line.failed ? .red : (isCurrent ? .primary : Color.primary.opacity(0.78))
+        let small = max(12, fontSize - 4)
+        return HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2).fill(isCurrent ? accent : Color.clear).frame(width: 4)
+            VStack(alignment: .leading, spacing: 5) {
+                if line.mine {
+                    Text("🎤 나").font(.system(size: 11, weight: .semibold)).foregroundStyle(accent)
+                }
+                if viewMode != "tr" {
+                    Text(line.original)
+                        .font(.system(size: viewMode == "orig" ? fontSize : small,
+                                      weight: viewMode == "orig" && isCurrent ? .semibold : .regular))
+                        .lineSpacing((viewMode == "orig" ? fontSize : small) * 0.35)
+                        .foregroundStyle(viewMode == "orig" ? main : Color.secondary)
+                }
+                if viewMode != "orig" {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if speaking { Image(systemName: "speaker.wave.2.fill").font(.system(size: small)).foregroundStyle(accent) }
+                        Group {
+                            if line.translated.isEmpty && !line.failed {
+                                Text("…").foregroundStyle(Color.secondary)
+                            } else {
+                                translatedText(line).foregroundStyle(main)
+                            }
+                        }
+                        .font(.system(size: fontSize, weight: isCurrent ? .semibold : .regular))
+                        .lineSpacing(fontSize * 0.4)
+                        .underline(speaking, color: accent.opacity(0.5))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+        }
+        .padding(.vertical, isCurrent ? 12 : 2)
+        .padding(.trailing, isCurrent ? 12 : 0)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(isCurrent ? currentFill : Color.clear))
+        .opacity(fade)
+        .animation(.easeOut(duration: 0.25), value: isCurrent)
+        .animation(.easeInOut(duration: 0.25), value: speaking)
+    }
+
+    /// 말하는 중(확정 전): 보라색 기울임
+    private var liveBlock: some View {
+        let small = max(12, fontSize - 4)
+        return HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2).fill(accent).frame(width: 4)
+            VStack(alignment: .leading, spacing: 5) {
+                let showOrig = viewMode != "tr" || vm.partialTranslation.isEmpty
+                if showOrig && !vm.partial.isEmpty {
+                    Text(vm.partial)
+                        .font(.system(size: viewMode == "orig" ? fontSize : small).italic())
+                        .lineSpacing(small * 0.35)
+                        .foregroundStyle(viewMode == "orig" ? accent : Color.secondary)
+                }
+                if viewMode != "orig" && !vm.partialTranslation.isEmpty {
+                    Text(vm.partialTranslation)
+                        .font(.system(size: fontSize, weight: .semibold).italic())
+                        .lineSpacing(fontSize * 0.4)
+                        .foregroundStyle(accent)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 12).padding(.trailing, 12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(currentFill))
     }
 
     /// 번역 줄: AI가 다듬었으면 ✨, 음성을 건너뛰었으면 ⏭
