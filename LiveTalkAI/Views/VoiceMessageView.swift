@@ -5,6 +5,46 @@ struct VoiceMessageView: View {
     @ObservedObject var vm = VoiceMessage.shared
     @Environment(\.dismiss) private var dismiss
     @State private var copied: UUID?
+    @State private var selecting = false
+    @State private var selected = Set<UUID>()
+    @State private var confirmAll = false
+
+    private func row(_ it: VoiceMessage.Item) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            if selecting {
+                Image(systemName: selected.contains(it.id) ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundStyle(selected.contains(it.id) ? Color.purple : Color.secondary)
+                    .padding(.top, 2)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(it.translated.isEmpty ? "(번역 없음)" : it.translated).font(.body.weight(.semibold))
+                Text((it.language.isEmpty ? "" : "[\(it.language)] ") + it.original)
+                    .font(.subheadline).foregroundStyle(.secondary)
+                HStack {
+                    Text(it.date.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
+                    Spacer()
+                    if !selecting {
+                        Text(copied == it.id ? "✓ 복사했어요" : "눌러서 원문 복사").font(.caption2).foregroundStyle(.purple)
+                    }
+                }
+            }
+            if it.file != nil && !selecting {
+                Button { vm.play(it) } label: {
+                    Image(systemName: vm.playingID == it.id ? "stop.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 34)).foregroundStyle(Color.purple)
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if selecting {
+                if selected.contains(it.id) { selected.remove(it.id) } else { selected.insert(it.id) }
+            } else {
+                UIPasteboard.general.string = it.original; copied = it.id
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -59,22 +99,34 @@ struct VoiceMessageView: View {
                 }
 
                 if !vm.items.isEmpty {
-                    Section("번역한 음성 메시지") {
-                        ForEach(vm.items) { it in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(it.translated.isEmpty ? "(번역 없음)" : it.translated).font(.body.weight(.semibold))
-                                Text((it.language.isEmpty ? "" : "[\(it.language)] ") + it.original)
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                                Text(copied == it.id ? "✓ 복사했어요" : "눌러서 원문 복사")
-                                    .font(.caption2).foregroundStyle(.purple)
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture { UIPasteboard.general.string = it.original; copied = it.id }
+                    Section {
+                        ForEach(vm.items) { it in row(it) }
+                            .onDelete { idx in vm.delete(Set(idx.map { vm.items[$0].id })) }
+                    } header: {
+                        HStack {
+                            Text("번역한 음성 메시지 (\(vm.items.count))")
+                            Spacer()
+                            Button(selecting ? "완료" : "선택") { selecting.toggle(); selected.removeAll() }
+                                .font(.subheadline)
                         }
-                        Button("목록 지우기", role: .destructive) { vm.items.removeAll() }
+                    } footer: {
+                        Text("왼쪽으로 밀면 하나씩 지울 수 있어요. 음성은 이 아이폰에만 저장돼요.")
+                    }
+                    Section {
+                        if selecting {
+                            Button("선택한 \(selected.count)개 지우기", role: .destructive) {
+                                vm.delete(selected); selected.removeAll(); selecting = false
+                            }
+                            .disabled(selected.isEmpty)
+                        }
+                        Button("전체 지우기", role: .destructive) { confirmAll = true }
                     }
                 }
             }
+            .confirmationDialog("음성 메시지 \(vm.items.count)개를 모두 지울까요?", isPresented: $confirmAll, titleVisibility: .visible) {
+                Button("전체 지우기", role: .destructive) { vm.deleteAll(); selecting = false; selected.removeAll() }
+                Button("취소", role: .cancel) {}
+            } message: { Text("저장한 음성도 함께 지워지고 되돌릴 수 없어요.") }
             .navigationTitle("음성 메시지 듣기")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("닫기") { dismiss() } } }

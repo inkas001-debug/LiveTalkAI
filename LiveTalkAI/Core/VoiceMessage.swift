@@ -13,12 +13,14 @@ final class VoiceMessage: ObservableObject {
     static let shared = VoiceMessage()
 
     enum Mode: String { case mic, broadcast }
-    struct Item: Identifiable {
-        let id = UUID()
-        let date = Date()
+    struct Item: Identifiable, Codable, Equatable {
+        var id = UUID()
+        var date = Date()
         var original: String
         var translated: String
         var language: String
+        /// 저장한 음성 파일 이름 (Documents/voicemsgs/)
+        var file: String?
     }
 
     @Published private(set) var running = false
@@ -26,7 +28,61 @@ final class VoiceMessage: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var hearing = false
     @Published private(set) var connected = false
-    @Published var items: [Item] = []
+    @Published var items: [Item] = [] { didSet { saveList() } }
+    @Published private(set) var playingID: UUID?
+    private var player: AVAudioPlayer?
+    private var playerDelegate: PlayerDelegate?
+
+    init() {
+        if let d = try? Data(contentsOf: Self.listURL), let list = try? JSONDecoder().decode([Item].self, from: d) {
+            items = list
+        }
+    }
+
+    // MARK: 목록 저장 · 음성 다시 듣기 · 지우기
+
+    private static var folder: URL {
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("voicemsgs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    private static var listURL: URL { folder.appendingPathComponent("list.json") }
+    private func saveList() { try? JSONEncoder().encode(items).write(to: Self.listURL, options: .atomic) }
+
+    func play(_ it: Item) {
+        if playingID == it.id { stopPlaying(); return }
+        stopPlaying()
+        guard let f = it.file, let p = try? AVAudioPlayer(contentsOf: Self.folder.appendingPathComponent(f)) else { return }
+        if !running { try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers]) }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        collector.paused = true   // 다시 듣는 소리를 또 번역하지 않게
+        let d = PlayerDelegate { [weak self] in Task { @MainActor in self?.stopPlaying() } }
+        p.delegate = d
+        playerDelegate = d
+        player = p
+        playingID = it.id
+        p.play()
+    }
+
+    func stopPlaying() {
+        player?.stop(); player = nil; playerDelegate = nil
+        playingID = nil
+        // 재생 소리가 다 사라진 뒤 다시 듣기
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.playingID == nil else { return }
+            self.collector.paused = false
+        }
+    }
+
+    func delete(_ ids: Set<UUID>) {
+        if let p = playingID, ids.contains(p) { stopPlaying() }
+        for it in items where ids.contains(it.id) {
+            if let f = it.file { try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(f)) }
+        }
+        items.removeAll { ids.contains($0.id) }
+    }
+
+    func deleteAll() { delete(Set(items.map(\.id))) }
 
     private var engine = AVAudioEngine()
     private var silence = AVAudioPlayerNode()
@@ -190,10 +246,12 @@ final class VoiceMessage: ObservableObject {
         status = "번역하는 중…"
         Task {
             let r = await transcribe(wav)
-            guard let r, !r.original.isEmpty else {
+            guard var r, !r.original.isEmpty else {
                 status = running ? "잘 안 들렸어요 · 다시 재생해 보세요" : status
                 return
             }
+            let name = r.id.uuidString + ".wav"
+            if (try? wav.write(to: Self.folder.appendingPathComponent(name))) != nil { r.file = name }
             items.insert(r, at: 0)
             UIPasteboard.general.string = r.original
             notify(r)
@@ -330,6 +388,9 @@ final class Collector: @unchecked Sendable {
     private var voiced = 0.0
     private var quiet = 0.0
     private var threshold: Float = 0.01
+    /// 다시 듣기 중에는 받은 소리를 버림
+    var paused: Bool { get { lock.lock(); defer { lock.unlock() }; return _paused } set { lock.lock(); _paused = newValue; lock.unlock() } }
+    private var _paused = false
     private var _frames = 0
     private var _peak: Float = 0
     var frames: Int { lock.lock(); defer { lock.unlock() }; return _frames }
@@ -355,6 +416,7 @@ final class Collector: @unchecked Sendable {
         var out: ([Float], Double)?
         var level: Bool?
         lock.lock()
+        if _paused { buf = []; pre = []; speaking = false; voiced = 0; quiet = 0; lock.unlock(); return }
         _frames += n
         _peak = max(_peak, rms)
         rate = b.format.sampleRate
@@ -391,4 +453,11 @@ final class Collector: @unchecked Sendable {
         lock.unlock()
         if let out { onSegment?(out.0, out.1) }
     }
+}
+
+
+final class PlayerDelegate: NSObject, AVAudioPlayerDelegate {
+    let done: () -> Void
+    init(_ done: @escaping () -> Void) { self.done = done }
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { done() }
 }
