@@ -135,6 +135,12 @@ final class ChatViewModel: ObservableObject {
             self?.attachments.append(img)
             if self?.input.trimmed.isEmpty ?? false { self?.input = "이 사진에 뭐가 보여? 짧게 설명해 줘." }
         }
+        // 안경에서 "Hey Cyan" → 안경(블루투스) 마이크로 바로 듣기 시작
+        GlassesManager.shared.onWake = { [weak self] in
+            guard let self, !self.listening, !self.busy else { return }
+            self.glassesMic = true
+            self.toggleListening()
+        }
         streamer.silenceInterval = 1.5
         streamer.onPartial = { [weak self] text in
             MainActor.assumeIsolated { self?.partial = text }

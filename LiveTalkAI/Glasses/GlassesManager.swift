@@ -2,10 +2,9 @@ import Foundation
 import CoreBluetooth
 import UIKit
 
-/// AI 안경(HeyCyan 계열, 예: HK01 GLASS) 연결 · 상태 · AI 사진
-/// SDK: QCSDK (블루투스 저전력으로 촬영 명령, 배터리, 기기 정보, AI 사진 받기)
+/// AI 안경(HK01 GLASS) 연결 · 상태 · AI 사진 — HK01Link(직접 만든 통신 규칙)를 씀
 @MainActor
-final class GlassesManager: NSObject, ObservableObject {
+final class GlassesManager: ObservableObject {
     static let shared = GlassesManager()
 
     struct Found: Identifiable {
@@ -27,26 +26,73 @@ final class GlassesManager: NSObject, ObservableObject {
     @Published private(set) var lastImage: UIImage?
     @Published private(set) var log: [String] = []
     @Published private(set) var waitingPhoto = false
+    @Published private(set) var progress: Double = 0
 
     /// AI 사진이 도착하면 (AI 대화에 넣기)
     var onAIImage: ((UIImage) -> Void)?
+    /// "Hey Cyan"처럼 안경에서 말을 걸면 (AI 대화가 듣기 시작)
+    var onWake: (() -> Void)?
 
-    private var central: QCCentralManager { QCCentralManager.shared() }
+    private var link: HK01Link?
     private var savedID: String? {
         get { UserDefaults.standard.string(forKey: "glasses.id") }
         set { UserDefaults.standard.set(newValue, forKey: "glasses.id") }
     }
-
-    private var started = false
+    private var photoTimeout: DispatchWorkItem?
 
     /// 처음 부를 때 블루투스 준비 (블루투스 권한 창이 이때 뜸)
     func setUp() {
-        guard !started else { return }
-        started = true
-        QCSDKManager.shareInstance().debug = true
-        central.delegate = self
-        QCSDKManager.shareInstance().delegate = self
+        guard link == nil else { return }
+        let l = HK01Link()
+        link = l
+        l.onState = { [weak self] s in
+            guard let self else { return }
+            self.bluetoothOn = s == "on"
+            self.add(s == "on" ? "블루투스 켜짐" : "블루투스 \(s) (꺼짐/권한 없음)")
+            if s == "on", !self.connected, let id = self.savedID.flatMap(UUID.init) {
+                if l.reconnect(id: id) { self.connecting = true }
+            }
+        }
+        l.onFound = { [weak self] p, rssi in self?.found(p, rssi) }
+        l.onConnected = { [weak self] on in
+            guard let self else { return }
+            self.connected = on; self.connecting = false
+            if on { self.versions = "HK01 직접 통신" }
+        }
+        l.onLog = { [weak self] s in self?.add(s) }
+        l.onBattery = { [weak self] b in self?.battery = b }
+        l.onProgress = { [weak self] got, total in
+            guard let self, total > 0 else { return }
+            self.progress = min(1, Double(got) / Double(total))
+        }
+        l.onPhoto = { [weak self] data in
+            guard let self else { return }
+            self.photoTimeout?.cancel()
+            self.waitingPhoto = false
+            self.progress = 0
+            guard let img = UIImage(data: data) else { self.add("받은 사진을 열 수 없어요 (\(data.count)바이트)"); return }
+            self.lastImage = img
+            self.onAIImage?(img)
+        }
+        l.onVoiceStart = { [weak self] in
+            self?.onWake?()
+            // 음성은 아이폰(블루투스 마이크)으로 들으므로 안경 쪽 음성 보내기는 곧 끝냄
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self?.link?.endVoice() }
+        }
         add("블루투스 준비")
+    }
+
+    private func found(_ p: CBPeripheral, _ rssi: Int) {
+        let n = p.name ?? "(이름 없음)"
+        let f = Found(id: p.identifier, name: n, rssi: rssi, peripheral: p)
+        if let i = found.firstIndex(where: { $0.id == f.id }) { found[i] = f } else { found.append(f) }
+        found.sort { a, b in
+            let ga = a.name.uppercased().contains("GLASS") || a.name.uppercased().hasPrefix("HK")
+            let gb = b.name.uppercased().contains("GLASS") || b.name.uppercased().hasPrefix("HK")
+            return ga != gb ? ga : a.rssi > b.rssi
+        }
+        // 예전에 연결한 안경이면 자동 연결
+        if !connected, !connecting, savedID == f.id.uuidString { connect(f) }
     }
 
     func scan() {
@@ -54,11 +100,15 @@ final class GlassesManager: NSObject, ObservableObject {
         found = []
         scanning = true
         add("안경 찾는 중…")
-        central.scan(withTimeout: 15)
+        link?.scan()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, self.scanning else { return }
+            self.stopScan(); self.add("찾기 끝 (\(self.found.count)개)")
+        }
     }
 
     func stopScan() {
-        central.stopScan()
+        link?.stopScan()
         scanning = false
     }
 
@@ -67,13 +117,11 @@ final class GlassesManager: NSObject, ObservableObject {
         connecting = true
         name = f.name
         savedID = f.id.uuidString
-        add("\(f.name) 연결 시도")
-        // 3 = 안경 (QCDeviceTypeGlasses)
-        central.connect(f.peripheral, timeout: 8, deviceType: QCDeviceType(rawValue: 3)!)
+        link?.connect(f.peripheral)
     }
 
     func disconnect() {
-        central.remove()
+        link?.disconnect()
         savedID = nil
         connected = false
         connecting = false
@@ -83,145 +131,39 @@ final class GlassesManager: NSObject, ObservableObject {
 
     // MARK: 명령
 
-    func refreshInfo() {
-        QCSDKCmdCreator.getDeviceBattery({ [weak self] level, charging in
-            Task { @MainActor in self?.battery = level; self?.charging = charging }
-        }, fail: { [weak self] in Task { @MainActor in self?.add("배터리 읽기 실패") } })
-        QCSDKCmdCreator.getDeviceVersionInfoSuccess({ [weak self] hw, fw, a, b in
-            Task { @MainActor in
-                self?.versions = "하드웨어 \(hw) · 펌웨어 \(fw)" + ([a, b].filter { !$0.isEmpty }.isEmpty ? "" : " · \(a) \(b)")
-                self?.add("기기 정보: \(hw) / \(fw)")
-            }
-        }, fail: { [weak self] in Task { @MainActor in self?.add("기기 정보 읽기 실패") } })
-        QCSDKCmdCreator.setupDeviceDateTime { _, _ in }
-    }
+    func refreshInfo() { link?.syncTime(); add("시간 맞춤 · 배터리는 1분마다 자동으로 와요") }
 
     /// 안경에 사진 찍기 (안경 안에 저장)
     func takePhoto() {
         guard connected else { add("먼저 안경을 연결해 주세요"); return }
-        QCSDKCmdCreator.setDeviceMode(QCOperatorDeviceMode(rawValue: 1)!, success: { [weak self] in
-            Task { @MainActor in self?.add("📷 사진 찍음 (안경에 저장)") }
-        }, fail: { [weak self] mode in
-            Task { @MainActor in self?.add("사진 실패 (안경 상태 \(mode))") }
-        })
+        link?.takePhoto()
     }
 
     /// AI 사진: 안경이 찍어서 블루투스로 바로 보내 줌 → AI 대화에 넣음
     func takeAIPhoto() {
         guard connected else { add("먼저 안경을 연결해 주세요"); return }
         waitingPhoto = true
+        progress = 0
         add("🤖 AI 사진 요청")
-        // 6 = AI 사진 (QCOperatorDeviceModeAIPhoto)
-        QCSDKCmdCreator.setDeviceMode(QCOperatorDeviceMode(rawValue: 6)!, success: { [weak self] in
-            Task { @MainActor in self?.add("AI 사진 찍는 중… (사진이 오면 대화에 들어가요)") }
-        }, fail: { [weak self] mode in
-            Task { @MainActor in self?.waitingPhoto = false; self?.add("AI 사진 실패 (안경 상태 \(mode))") }
-        })
-        // 20초 안에 안 오면 알려 줌
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+        link?.capturePhoto()
+        photoTimeout?.cancel()
+        let w = DispatchWorkItem { [weak self] in
             guard let self, self.waitingPhoto else { return }
             self.waitingPhoto = false
-            self.add("AI 사진이 오지 않았어요 (이 안경이 블루투스 사진 전송을 지원하지 않을 수 있어요)")
+            self.add("AI 사진이 20초 안에 오지 않았어요")
         }
+        photoTimeout = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w)
     }
 
-    /// 진단: 안경이 가진 블루투스 서비스와, 명령에 대한 응답을 기록에 남김
     func diagnose() {
-        let p: CBPeripheral? = central.connectedPeripheral
-        guard let p else { add("진단: 연결된 안경 없음"); return }
-        add("진단 시작 · 상태 \(p.state.rawValue) · 명령 가능 \(QCSDKCmdCreator.isPeripheralFreeNow() ? "예" : "아니오(바쁨)")")
-        for s in p.services ?? [] {
-            let ch = (s.characteristics ?? []).map { $0.uuid.uuidString.suffix(4) }.joined(separator: ",")
-            add("서비스 \(s.uuid.uuidString) [\(ch)]")
-        }
-        add("SDK가 찾는 서비스: \(QCSDKSERVERUUID1) / \(QCSDKSERVERUUID2)")
-        QCSDKCmdCreator.getDeviceMacAddressSuccess({ [weak self] mac in
-            Task { @MainActor in self?.add("MAC 응답: \(mac ?? "-")") }
-        }, fail: { [weak self] in Task { @MainActor in self?.add("MAC 응답 없음") } })
-        QCSDKCmdCreator.getDeviceVersionInfoSuccess({ [weak self] hw, fw, a, b in
-            Task { @MainActor in self?.add("버전 응답: \(hw) / \(fw) / \(a) / \(b)") }
-        }, fail: { [weak self] in Task { @MainActor in self?.add("버전 응답 없음") } })
-        QCSDKCmdCreator.getDeviceBattery({ [weak self] b, c in
-            Task { @MainActor in self?.add("배터리 응답: \(b)% \(c ? "충전 중" : "")") }
-        }, fail: { [weak self] in Task { @MainActor in self?.add("배터리 응답 없음") } })
-        QCSDKCmdCreator.getDeviceMedia({ [weak self] ph, vi, au, size in
-            Task { @MainActor in self?.add("미디어 응답: 사진 \(ph) · 영상 \(vi) · 녹음 \(au)") }
-        }, fail: { [weak self] in Task { @MainActor in self?.add("미디어 응답 없음") } })
+        add("진단: 연결 \(connected ? "됨" : "안 됨") · 통로 \(link?.ready == true ? "준비됨" : "없음") · 배터리 \(battery.map { "\($0)%" } ?? "-")")
+        link?.syncTime()
     }
 
     func add(_ s: String) {
         let t = Date().formatted(date: .omitted, time: .standard)
         log.insert("\(t)  \(s)", at: 0)
-        if log.count > 40 { log.removeLast() }
-    }
-}
-
-extension GlassesManager: QCCentralManagerDelegate {
-    nonisolated func didBluetoothState(_ state: QCBluetoothState) {
-        let on = state.rawValue == 5   // PoweredOn
-        Task { @MainActor in
-            self.bluetoothOn = on
-            self.add(on ? "블루투스 켜짐" : "블루투스 상태 \(state.rawValue) (꺼짐/권한 없음)")
-        }
-    }
-
-    nonisolated func didScanPeripherals(_ peripheralArr: [QCBlePeripheral]) {
-        let list = peripheralArr.map { p in
-            Found(id: p.peripheral.identifier, name: p.peripheral.name ?? "(이름 없음)", rssi: (p.value(forKey: "RSSI") as? NSNumber)?.intValue ?? 0, peripheral: p.peripheral)
-        }
-        Task { @MainActor in
-            // 안경으로 보이는 것을 위로
-            self.found = list.sorted { a, b in
-                let ga = a.name.uppercased().contains("GLASS") || a.name.uppercased().hasPrefix("HK")
-                let gb = b.name.uppercased().contains("GLASS") || b.name.uppercased().hasPrefix("HK")
-                return ga != gb ? ga : a.rssi > b.rssi
-            }
-            // 예전에 연결한 안경이면 자동 연결
-            if !self.connected, !self.connecting, let id = self.savedID, let f = self.found.first(where: { $0.id.uuidString == id }) {
-                self.connect(f)
-            }
-        }
-    }
-
-    nonisolated func scanPeripheralFinish() {
-        Task { @MainActor in self.scanning = false; self.add("찾기 끝 (\(self.found.count)개)") }
-    }
-
-    nonisolated func didState(_ state: QCState) {
-        Task { @MainActor in
-            switch state.rawValue {
-            case 3:   // Connected
-                self.connected = true; self.connecting = false
-                self.add("✓ 연결됨")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.refreshInfo() }
-            case 2:
-                self.connecting = true
-            case 5, 1:
-                if self.connected { self.add("연결 끊김") }
-                self.connected = false; self.connecting = false
-            default: break
-            }
-        }
-    }
-
-    nonisolated func didFailConnected(_ peripheral: CBPeripheral, error: Error?) {
-        let msg = error?.localizedDescription ?? ""
-        Task { @MainActor in self.connecting = false; self.add("연결 실패 \(msg)") }
-    }
-}
-
-extension GlassesManager: QCSDKManagerDelegate {
-    nonisolated func didUpdateBatteryLevel(_ battery: Int, charging: Bool) {
-        Task { @MainActor in self.battery = battery; self.charging = charging }
-    }
-
-    nonisolated func didReceiveAIChatImageData(_ imageData: Data) {
-        Task { @MainActor in
-            self.waitingPhoto = false
-            guard let img = UIImage(data: imageData) else { self.add("받은 사진을 열 수 없어요 (\(imageData.count)바이트)"); return }
-            self.lastImage = img
-            self.add("🖼 AI 사진 받음 \(Int(img.size.width))×\(Int(img.size.height))")
-            self.onAIImage?(img)
-        }
+        if log.count > 60 { log.removeLast() }
     }
 }

@@ -52,7 +52,10 @@ struct GlassesView: View {
                     Button { g.takeAIPhoto() } label: {
                         HStack {
                             Label("AI 사진 → 대화에 넣기", systemImage: "camera.viewfinder")
-                            if g.waitingPhoto { Spacer(); ProgressView() }
+                            if g.waitingPhoto {
+                                Spacer()
+                                if g.progress > 0 { ProgressView(value: g.progress).frame(width: 70) } else { ProgressView() }
+                            }
                         }
                     }
                     .disabled(!g.connected)
@@ -63,7 +66,7 @@ struct GlassesView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                 } header: { Text("카메라 시험") } footer: {
-                    Text("'AI 사진'은 안경이 찍은 사진을 블루투스로 바로 받아 AI 대화에 넣어요. 사진이 오지 않으면 아래 기록을 보여 주세요.")
+                    Text("'AI 사진'은 안경이 찍은 사진을 블루투스로 바로 받아 AI 대화에 넣어요(약 30KB, 2~3초). 안경에 \"Hey Cyan\"이라고 말하면 AI 대화가 안경 마이크로 듣기 시작해요. 사진이 오지 않으면 아래 기록을 보여 주세요.")
                 }
 
                 Section("기록") {
