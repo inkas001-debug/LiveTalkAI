@@ -594,10 +594,33 @@ struct InterpreterView: View {
 
     var body: some View {
         GeometryReader { geo in
-            // 한 줄기 자막: 문장마다 원문(작게) + 번역(크게)을 붙여서 보여 줌
-            stream
-                .frame(maxWidth: geo.size.width > geo.size.height ? 760 : .infinity)
-                .frame(maxWidth: .infinity)
+            Group {
+                if viewMode == "split" {
+                    // 나눠 보기: 세로는 위 원문 / 아래 번역, 가로는 왼쪽 / 오른쪽
+                    if geo.size.width > geo.size.height {
+                        HStack(spacing: 0) {
+                            pane(original: true).frame(width: geo.size.width * 0.5)
+                            sideDivider
+                            pane(original: false)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(translationFill)
+                        }
+                    } else {
+                        VStack(spacing: 0) {
+                            pane(original: true).frame(height: geo.size.height * 0.47)
+                            glowDivider
+                            pane(original: false)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(translationFill)
+                        }
+                    }
+                } else {
+                    // 한 줄기 자막: 문장마다 원문(작게) + 번역(크게)을 붙여서 보여 줌
+                    stream
+                        .frame(maxWidth: geo.size.width > geo.size.height ? 760 : .infinity)
+                        .frame(maxWidth: .infinity)
+                }
+            }
             // 가운데(자막)를 누르면 위·아래 숨김, 맨 위나 맨 아래를 누르면 다시 나타남
             .simultaneousGesture(
                 SpatialTapGesture().onEnded { value in
@@ -645,14 +668,8 @@ struct InterpreterView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if isRoot {
-                    HStack(spacing: 14) {
-                        Button { vm.stop(); open(.settings) } label: {
-                            Image(systemName: "gearshape").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
-                        }
-                        // 💬 채팅 음성 메시지 번역
-                        Button { vm.stop(); showVoiceMessage = true } label: {
-                            Image(systemName: "waveform.badge.mic").font(.title3.weight(.medium)).foregroundStyle(Color.purple)
-                        }
+                    Button { vm.stop(); open(.settings) } label: {
+                        Image(systemName: "gearshape").font(.title3.weight(.medium)).foregroundStyle(Color.primary)
                     }
                 } else {
                     Button {
@@ -887,9 +904,10 @@ struct InterpreterView: View {
                 Text("번역만").tag("tr")
                 Text("원문+번역").tag("both")
                 Text("원문만").tag("orig")
+                Text("나눠 보기").tag("split")
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 260)
+            .frame(maxWidth: 300)
             Spacer(minLength: 4)
             Button { fontSize = max(14, fontSize - 2) } label: { sizeChip("가−") }
             Button { fontSize = min(32, fontSize + 2) } label: { sizeChip("가+") }
