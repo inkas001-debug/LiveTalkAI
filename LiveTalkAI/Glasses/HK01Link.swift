@@ -116,9 +116,45 @@ final class HK01Link: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         }
     }
 
+    /// 글을 안경으로 보냄 (HeyCyan 앱과 같은 방식)
+    /// - 사용자 질문: 3c 06 01 01 + 글  · AI 답: 3c 08 01 → 3c 06 00 00 + 글(조각) … → 3c 06 00 01
+    func sendText(_ text: String, user: Bool) {
+        guard sessionActive || !user else { return }
+        let parts = Self.utf8Chunks(text, max: 180)
+        if user {
+            for p in parts { send(magic: 0xea, [0x00, 0x3c, 0x06, 0x01, 0x01] + p) }
+        } else {
+            send(magic: 0xea, [0x00, 0x3c, 0x08, 0x01])
+            for (i, p) in parts.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08 * Double(i + 1)) { [weak self] in
+                    self?.send(magic: 0xea, [0x00, 0x3c, 0x06, 0x00, 0x00] + p)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08 * Double(parts.count + 1)) { [weak self] in
+                self?.send(magic: 0xea, [0x00, 0x3c, 0x06, 0x00, 0x01])
+            }
+        }
+    }
+
+    /// 글자가 잘리지 않게 UTF-8 바이트로 나눔
+    static func utf8Chunks(_ s: String, max: Int) -> [[UInt8]] {
+        var out: [[UInt8]] = [], cur: [UInt8] = []
+        for ch in s {
+            let b = Array(String(ch).utf8)
+            if cur.count + b.count > max { out.append(cur); cur = [] }
+            cur += b
+        }
+        if !cur.isEmpty { out.append(cur) }
+        return out
+    }
+
     /// 대화 끝내기 (답을 다 한 뒤)
-    func endSession() {
+    func endSession(after delay: Double = 0) {
         guard sessionActive else { return }
+        if delay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.endSession() }
+            return
+        }
         send(magic: 0xea, [0x00, 0x3c, 0x08, 0x02])
         send(magic: 0xea, [0x00, 0x3c, 0x02, 0x01])
         if let k = voiceKey { dataWrite(Data([0xa3]) + k + Data([0x06])) }

@@ -45,7 +45,50 @@ final class GlassesManager: ObservableObject {
         }
     }
 
-    func endSession() { link?.endSession() }
+    private var answerDelay: Double = 0
+    func endSession() { link?.endSession(after: answerDelay); answerDelay = 0 }
+    func sendUserText(_ t: String) { guard !t.isEmpty else { return }; link?.sendText(t, user: true) }
+    /// AI 답변을 안경으로도 보냄 (안경 쪽 대화 상태를 HeyCyan과 같게 맞춤)
+    func sendAnswer(_ t: String) {
+        guard connected, sessionActive, !t.isEmpty else { return }
+        let n = HK01Link.utf8Chunks(t, max: 180).count
+        answerDelay = 0.08 * Double(n + 2) + 0.1
+        link?.sendText(t, user: false)
+    }
+
+    // MARK: 안경 사진 보관함
+
+    struct Photo: Identifiable, Hashable { let id: String; let url: URL; let date: Date }
+    @Published private(set) var photos: [Photo] = []
+
+    private static var photoFolder: URL {
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("glasses", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+
+    func loadPhotos() {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: Self.photoFolder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        photos = files.filter { $0.pathExtension.lowercased() == "jpg" }.map { u in
+            let d = (try? u.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date.distantPast
+            return Photo(id: u.lastPathComponent, url: u, date: d)
+        }.sorted { $0.date > $1.date }
+    }
+
+    private func savePhoto(_ data: Data) {
+        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
+        let url = Self.photoFolder.appendingPathComponent("glasses-\(f.string(from: Date())).jpg")
+        try? data.write(to: url)
+        loadPhotos()
+    }
+
+    func deletePhoto(_ p: Photo) { try? FileManager.default.removeItem(at: p.url); loadPhotos() }
+
+    func usePhotoInChat(_ p: Photo) {
+        guard let img = UIImage(contentsOfFile: p.url.path) else { return }
+        onAIImage?(img)
+    }
 
     /// AI 사진이 도착하면 (AI 대화에 넣기)
     var onAIImage: ((UIImage) -> Void)?
@@ -90,12 +133,14 @@ final class GlassesManager: ObservableObject {
             self.waitingPhoto = false
             self.progress = 0
             guard let img = UIImage(data: data) else { self.add("받은 사진을 열 수 없어요 (\(data.count)바이트)"); return }
+            self.savePhoto(data)
             self.lastImage = img
             if let w = self.photoWaiter { self.photoWaiter = nil; w(img) } else { self.onAIImage?(img) }
         }
         l.onVoiceStart = { [weak self] in self?.onWake?() }
         l.onSession = { [weak self] on in self?.sessionActive = on }
         add("블루투스 준비")
+        loadPhotos()
     }
 
     private func found(_ p: CBPeripheral, _ rssi: Int) {

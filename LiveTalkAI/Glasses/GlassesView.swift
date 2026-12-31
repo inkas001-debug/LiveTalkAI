@@ -4,6 +4,7 @@ import SwiftUI
 struct GlassesView: View {
     @ObservedObject var g = GlassesManager.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var viewing: GlassesManager.Photo?
 
     var body: some View {
         NavigationStack {
@@ -70,6 +71,26 @@ struct GlassesView: View {
                     Text("안경은 'AI 대화 중'일 때만 사진을 보내 줘요. 'AI 사진'을 누른 뒤 안경에 \"Hey Cyan\"이라고 말하면 바로 찍어서 대화에 넣어요. AI 대화 화면에서 \"Hey Cyan, 이거 뭐야?\"처럼 물으면 알아서 찍어 같이 물어봐요.")
                 }
 
+                Section {
+                    if g.photos.isEmpty {
+                        Text("안경으로 찍은 AI 사진이 여기에 모여요").foregroundStyle(.secondary)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 6)], spacing: 6) {
+                            ForEach(g.photos) { p in
+                                Button { viewing = p } label: {
+                                    if let img = UIImage(contentsOfFile: p.url.path) {
+                                        Image(uiImage: img).resizable().scaledToFill()
+                                            .frame(width: 90, height: 90).clipped()
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } header: { Text("안경 사진 보관함 (\(g.photos.count))") }
+
                 Section("기록") {
                     if g.log.isEmpty { Text("기록 없음").foregroundStyle(.secondary) }
                     ForEach(Array(g.log.enumerated()), id: \.offset) { _, l in Text(l).font(.caption.monospaced()) }
@@ -78,7 +99,46 @@ struct GlassesView: View {
             .navigationTitle("AI 안경")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("닫기") { dismiss() } } }
-            .onAppear { g.setUp(); if !g.connected && g.found.isEmpty { g.scan() } }
+            .onAppear { g.setUp(); g.loadPhotos(); if !g.connected && g.found.isEmpty { g.scan() } }
+            .sheet(item: $viewing) { p in GlassesPhotoView(photo: p) { viewing = nil } }
+        }
+    }
+}
+
+
+/// 안경 사진 크게 보기 · 대화에 넣기 · 공유 · 삭제
+struct GlassesPhotoView: View {
+    let photo: GlassesManager.Photo
+    let close: () -> Void
+    @State private var confirm = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                if let img = UIImage(contentsOfFile: photo.url.path) {
+                    Image(uiImage: img).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                Text(photo.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button { GlassesManager.shared.usePhotoInChat(photo); close() } label: {
+                        Label("대화에 넣기", systemImage: "bubble.left.and.text.bubble.right")
+                    }
+                    .buttonStyle(.borderedProminent).tint(.purple)
+                    ShareLink(item: photo.url) { Label("공유", systemImage: "square.and.arrow.up") }
+                        .buttonStyle(.bordered)
+                    Button(role: .destructive) { confirm = true } label: { Label("삭제", systemImage: "trash") }
+                        .buttonStyle(.bordered)
+                }
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("안경 사진")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("닫기", action: close) } }
+            .confirmationDialog("이 사진을 지울까요?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("삭제", role: .destructive) { GlassesManager.shared.deletePhoto(photo); close() }
+                Button("취소", role: .cancel) {}
+            }
         }
     }
 }

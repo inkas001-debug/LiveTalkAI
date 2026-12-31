@@ -103,7 +103,10 @@ final class ChatViewModel: ObservableObject {
         playTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { t.invalidate(); return }
-                if !Speaker.shared.isSpeaking { self.playingID = nil; t.invalidate() }
+                if !Speaker.shared.isSpeaking {
+                    self.playingID = nil; t.invalidate()
+                    if self.followUpPending { self.followUpPending = false; self.startFollowUp() }
+                }
             }
         }
     }
@@ -157,6 +160,30 @@ final class ChatViewModel: ObservableObject {
 
     /// 안경 "Hey Cyan"으로 시작한 듣기: 한 문장 끝나면 자동으로 보냄
     var wakeMode = false
+    /// 이번 질문이 안경에서 왔는지 (답을 짧게, 답 뒤에 이어서 듣기)
+    private var glassesTurn = false
+    private var followUpPending = false
+    @Published var followUpOn: Bool = (UserDefaults.standard.object(forKey: "chat.followUp") as? Bool) ?? true {
+        didSet { UserDefaults.standard.set(followUpOn, forKey: "chat.followUp") }
+    }
+
+    /// 답을 다 읽은 뒤 "Hey Cyan" 없이 바로 다음 질문 듣기 (7초 동안 말이 없으면 끝)
+    private func startFollowUp() {
+        guard followUpOn, GlassesManager.shared.connected, !listening, !busy else { return }
+        glassesMic = true
+        wakeMode = true
+        toggleListening()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
+            guard let self, self.listening, self.wakeMode, self.input.trimmed.isEmpty, self.partial.isEmpty else { return }
+            self.wakeMode = false
+            self.stopListening()
+        }
+    }
+
+    static func wantsTranslation(_ t: String) -> Bool {
+        let s = t.lowercased()
+        return ["번역", "translate", "무슨 뜻", "뜻이 뭐", "읽어 줘", "읽어줘"].contains { s.contains($0) }
+    }
 
     /// 질문이 눈앞의 것을 묻는지 (그러면 안경으로 사진을 찍어 같이 보냄)
     static func looksVisual(_ t: String) -> Bool {
@@ -168,6 +195,8 @@ final class ChatViewModel: ObservableObject {
     func send() {
         guard canSend else { return }
         let g = GlassesManager.shared
+        glassesTurn = g.connected && (g.sessionActive || wakeMode || glassesMic)
+        if g.sessionActive { g.sendUserText(input.trimmed) }
         if g.connected && g.sessionActive && attachments.isEmpty && Self.looksVisual(input) {
             busy = true
             g.captureForChat { [weak self] img in
@@ -195,7 +224,14 @@ final class ChatViewModel: ObservableObject {
         // 설정에서 고른 AI 엔진을 그대로 씀
         let engine = settings.refineEngine == .apple ? Engine.gemini : settings.refineEngine
         let model = settings.chatModel(for: engine)
-        let system = settings.chatSystemPrompt
+        var system = settings.chatSystemPrompt
+        if Self.wantsTranslation(text) && !jpegs.isEmpty {
+            system += "\n\n[번역 모드] 사진 속 글자(메뉴판·표지판·안내문 등)를 찾아, 원문 언어를 먼저 짧게 밝히고 \(settings.myLang.englishName)로 자연스럽게 번역해 줘. 메뉴면 항목별로 한 줄씩, 가격은 그대로 적어 줘."
+        }
+        let fromGlasses = glassesTurn
+        if fromGlasses {
+            system += "\n\n[안경 음성] 답은 안경 스피커로 읽어 줘. 마크다운·목록 기호 없이 말하듯이, 꼭 필요하지 않으면 3문장 안으로 짧게."
+        }
         let turns = buildTurns()
 
         Task {
@@ -204,8 +240,10 @@ final class ChatViewModel: ObservableObject {
                                                            hasImages: !jpegs.isEmpty)
                 let m = Message(role: "assistant", text: reply.trimmed)
                 messages.append(m)
+                GlassesManager.shared.sendAnswer(Self.plainText(reply))
                 GlassesManager.shared.endSession()
-                if settings.speakChatReply { play(m) }
+                if fromGlasses { followUpPending = true }
+                if settings.speakChatReply { play(m) } else if fromGlasses { followUpPending = false; startFollowUp() }
             } catch {
                 messages.append(Message(role: "assistant", text: "⚠️ " + error.localizedDescription, isError: true))
             }
@@ -340,6 +378,7 @@ struct ChatView: View {
                         .disabled(vm.messages.isEmpty)
                     Toggle(isOn: $settings.speakChatReply) { Label("답변 자동으로 읽기", systemImage: "speaker.wave.2") }
                     Toggle(isOn: $vm.glassesMic) { Label("안경(블루투스) 마이크로 듣기", systemImage: "eyeglasses") }
+                    Toggle(isOn: $vm.followUpOn) { Label("답 뒤에 이어서 듣기", systemImage: "arrow.triangle.2.circlepath") }
                 } label: {
                     // 설정의 AI 엔진 이름만 보여 줌 (따로 고르지 않음)
                     HStack(spacing: 3) {
