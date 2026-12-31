@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 struct SettingsView: View {
     @EnvironmentObject var settings: AppSettings
@@ -7,6 +8,27 @@ struct SettingsView: View {
     @State private var aiMessage: String?
     @State private var voiceTick = 0
     @State private var kbMessage: String?
+    @State private var testing = false
+    @State private var testMessage: String?
+
+    private func testEngine() {
+        let e = settings.refineEngine
+        guard KeychainStore.hasKey(e) else { testMessage = "\(e.shortTitle) API 키를 먼저 넣어 주세요"; return }
+        testing = true; testMessage = nil
+        let model = settings.translateModel(for: e)
+        let start = Date()
+        Task {
+            do {
+                let r = try await AIClient.complete(engine: e, model: model, system: "Reply with exactly: OK",
+                                                    turns: [AITurn(role: "user", text: "ping", images: [])], maxTokens: 16)
+                let ms = Int(Date().timeIntervalSince(start) * 1000)
+                testMessage = "✓ \(e.shortTitle) 연결 성공 · \(model) · \(ms)ms" + (r.isEmpty ? "" : "")
+            } catch {
+                testMessage = "✗ 연결 실패: \(error.localizedDescription)"
+            }
+            testing = false
+        }
+    }
 
     var body: some View {
         Form {
@@ -14,7 +36,6 @@ struct SettingsView: View {
             aiSection
             voiceSection
             listenSection
-            chatSection
             infoSection
         }
         .navigationTitle("설정")
@@ -33,13 +54,13 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Text("쓰는 법: 평소 키보드로 한국어 답장을 쓰고 🌐로 Morago 키보드로 바꾼 뒤 '현지 말로 바꾸기' → 골라서 누르면 입력칸의 글이 바뀝니다.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Text("키보드 오른쪽 위가 '애플 AI'로 보이면: 아래 '키보드에 설정 보내기'를 누른 뒤 Morago 키보드를 열면 언어·AI 키를 가져갑니다.")
+                Text("키보드 오른쪽 위가 '애플 AI'로 보이면: 아래 '키보드에 설정 보내기'를 누른 뒤 Morago 키보드의 보라색 '붙여넣기' 버튼을 누르면 언어·AI 키를 가져갑니다.")
                     .font(.footnote).foregroundStyle(Color.orange)
             }
             Button("키보드에 설정 보내기 (언어·AI 키)") {
                 settings.syncShared()
                 UIPasteboard.general.string = SharedStore.exportString()
-                kbMessage = "보냈어요. 채팅 앱에서 Morago 키보드를 열면 자동으로 가져가고, 복사한 내용은 지워집니다."
+                kbMessage = "복사했어요. 채팅 앱에서 Morago 키보드의 보라색 '붙여넣기' 버튼을 누르면 가져갑니다."
             }
             if let kbMessage { Text(kbMessage).font(.footnote).foregroundStyle(Color.purple) }
             Button("아이폰 설정 열기") {
@@ -81,19 +102,26 @@ struct SettingsView: View {
             }
             .id(settings.refineEngine)
 
-            Picker("하루 사용 한도", selection: $settings.aiDailyLimit) {
-                Text("제한 없음").tag(0)
-                Text("5,000자").tag(5_000)
-                Text("20,000자").tag(20_000)
-                Text("50,000자").tag(50_000)
-                Text("100,000자").tag(100_000)
+            // 연결 테스트: 키와 모델로 짧은 질문을 보내 봄
+            Button {
+                testEngine()
+            } label: {
+                HStack {
+                    Label("연결 테스트", systemImage: "antenna.radiowaves.left.and.right")
+                    if testing { Spacer(); ProgressView() }
+                }
             }
+            .disabled(testing)
+            if let testMessage {
+                Text(testMessage).font(.footnote)
+                    .foregroundStyle(testMessage.hasPrefix("✓") ? Color.green : Color.red)
+            }
+
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     let _ = usageTick
                     Text("이번 달 \(AIUsage.monthSentences)문장 · \(AIUsage.monthChars.formatted())자")
-                    Text("오늘 \(AIUsage.todayChars.formatted())자" +
-                         (settings.aiDailyLimit > 0 ? " / \(settings.aiDailyLimit.formatted())자" : ""))
+                    Text("오늘 \(AIUsage.todayChars.formatted())자")
                 }
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -136,16 +164,8 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            VStack(alignment: .leading) {
-                Text("읽는 속도: \(String(format: "%.2f", settings.speechRate))")
-                Slider(value: $settings.speechRate, in: 0.3...0.65)
-            }
-            VStack(alignment: .leading) {
-                Text("목소리 높이: \(String(format: "%.2f", settings.speechPitch))")
-                Slider(value: $settings.speechPitch, in: 0.8...1.2)
-            }
             Button {
-                Speaker.shared.preview(sampleText(for: settings.myLang.id), lang: lang, rate: settings.speechRate)
+                Speaker.shared.preview(sampleText(for: settings.myLang.id), lang: lang, rate: AVSpeechUtteranceDefaultSpeechRate)
             } label: {
                 Label("들어보기", systemImage: "play.circle")
             }
@@ -175,24 +195,11 @@ struct SettingsView: View {
             }
             Toggle("읽어 주는 동안 듣기 멈춤", isOn: $settings.pauseWhileSpeaking)
             Toggle("긴 문장 빨리 나누기 (영어)", isOn: $settings.smartSplit)
+            Toggle("상대 언어 자동 감지 (Gemini 키 필요)", isOn: $settings.autoDetectLang)
         } header: {
             Text("듣기")
         } footer: {
-            Text("이어폰 없이 스피커로 번역을 들을 때만 '듣기 멈춤'을 켜세요. '긴 문장 빨리 나누기'는 영어를 들을 때 쉼표나 and/but/so처럼 뜻이 끊기지 않는 곳에서 먼저 번역해 음성이 덜 밀리게 합니다(문장이 쪼개져 번역이 조금 어색해질 수 있음). 번역 음성은 긴 문장·밀린 줄일수록 자동으로 조금 빠르게 읽고(최대 +25%), 3줄 이상 밀리면 오래된 줄은 건너뜁니다(⏭ 표시, 자막은 남음).")
-        }
-    }
-
-    // MARK: AI 대화
-
-    private var chatSection: some View {
-        Section {
-            Picker("My AI 앱", selection: $settings.chatApp) {
-                ForEach(ChatApp.allCases) { app in Text(app.title).tag(app) }
-            }
-        } header: {
-            Text("My AI")
-        } footer: {
-            Text("메인 화면의 'My AI'를 누르면 고른 앱이 열립니다(구독 앱 사용, API 요금 없음).")
+            Text("'상대 언어 자동 감지'를 켜면 처음 몇 초를 Gemini로 들어 보고 상대 언어를 알아서 바꿉니다(말이 한동안 글자로 안 나오면 다시 감지). 이어폰 없이 스피커로 번역을 들을 때만 '듣기 멈춤'을 켜세요. '긴 문장 빨리 나누기'는 영어를 들을 때 쉼표나 and/but/so처럼 뜻이 끊기지 않는 곳에서 먼저 번역해 음성이 덜 밀리게 합니다(문장이 쪼개져 번역이 조금 어색해질 수 있음). 번역 음성은 긴 문장·밀린 줄일수록 자동으로 조금 빠르게 읽고(최대 +25%), 3줄 이상 밀리면 오래된 줄은 건너뜁니다(⏭ 표시, 자막은 남음).")
         }
     }
 

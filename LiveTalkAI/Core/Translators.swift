@@ -150,8 +150,7 @@ enum TranslationService {
     static var activeAIEngine: Engine? {
         let s = AppSettings.shared
         guard s.aiRefine, s.refineEngine != .apple,
-              KeychainStore.hasKey(s.refineEngine),
-              AIUsage.allowed(dailyLimit: s.aiDailyLimit) else { return nil }
+              KeychainStore.hasKey(s.refineEngine) else { return nil }
         return s.refineEngine
     }
 

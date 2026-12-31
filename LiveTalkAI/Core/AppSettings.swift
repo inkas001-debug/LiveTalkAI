@@ -19,6 +19,8 @@ final class AppSettings: ObservableObject {
     @Published var aiDailyLimit: Int { didSet { d.set(aiDailyLimit, forKey: "aiDailyLimit") } }
     /// 영어 긴 문장을 안전한 지점에서 빨리 나누기
     @Published var smartSplit: Bool { didSet { d.set(smartSplit, forKey: "smartSplit") } }
+    /// 상대 언어 자동 감지 (Gemini 키가 있을 때)
+    @Published var autoDetectLang: Bool { didSet { d.set(autoDetectLang, forKey: "autoDetectLang") } }
     /// 대화 번역 언어
     @Published var convTheirLangID: String { didSet { d.set(convTheirLangID, forKey: "convTheirLang"); syncConvTranslators() } }
     @Published var convMyLangID: String { didSet { d.set(convMyLangID, forKey: "convMyLang"); syncConvTranslators() } }
@@ -86,8 +88,9 @@ final class AppSettings: ObservableObject {
         aiRefine = (d.object(forKey: "aiRefine") as? Bool) ?? (oldEngine != .apple)
         let savedRefine = Engine(rawValue: d.string(forKey: "refineEngine") ?? "")
         refineEngine = savedRefine ?? (oldEngine != .apple ? oldEngine : .gemini)
-        aiDailyLimit = d.integer(forKey: "aiDailyLimit")
+        aiDailyLimit = 0   // 하루 사용 한도 없앰
         smartSplit = d.bool(forKey: "smartSplit")
+        autoDetectLang = (d.object(forKey: "autoDetectLang") as? Bool) ?? true
         convTheirLangID = d.string(forKey: "convTheirLang") ?? "ja"
         convMyLangID = d.string(forKey: "convMyLang") ?? "ko"
         smartTheirLangID = d.string(forKey: "smartTheirLang") ?? "ja"
@@ -97,8 +100,9 @@ final class AppSettings: ObservableObject {
         speakMine = d.bool(forKey: "speakMine")
         mineToSpeaker = d.bool(forKey: "mineToSpeaker")
         showCardForMine = d.bool(forKey: "showCardForMine")
-        speechRate = d.float(forKey: "speechRate")
-        speechPitch = d.float(forKey: "speechPitch")
+        // 읽는 속도·높이 설정은 없앰 → 기본값 고정
+        speechRate = AVSpeechUtteranceDefaultSpeechRate
+        speechPitch = 1.0
         onDeviceSpeech = d.bool(forKey: "onDeviceSpeech")
         pauseWhileSpeaking = d.bool(forKey: "pauseWhileSpeaking")
         silenceSeconds = d.double(forKey: "silenceSeconds")

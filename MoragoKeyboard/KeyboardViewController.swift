@@ -27,10 +27,7 @@ final class KeyboardViewController: UIInputViewController {
         host = h
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        model.importFromClipboard()
-    }
+    // 클립보드는 '붙여넣기' 버튼을 누를 때만 읽음 (열 때마다 읽으면 '붙여넣기 허용' 창이 떴음)
 
     override func textDidChange(_ textInput: UITextInput?) {
         model.refreshInput()
@@ -71,20 +68,30 @@ final class KeyboardModel: ObservableObject {
     func refreshInput() { inputPreview = currentInput }
 
     @Published var engineName = KeyboardAI.engineName
-    /// Morago 앱의 '키보드에 설정 보내기'로 복사된 설정을 가져오고 클립보드는 비움
-    func importFromClipboard() {
-        guard fullAccess(), UIPasteboard.general.hasStrings,
-              let s = UIPasteboard.general.string, s.hasPrefix(SharedStore.prefix) else { return }
-        if SharedStore.importString(s) {
-            UIPasteboard.general.string = ""
-            targetID = SharedStore.theirLangID; UserDefaults.standard.set(targetID, forKey: "kb.target")
-            tone = SharedStore.tone
-            engineName = KeyboardAI.engineName
-            error = nil
-            notice = "✓ Morago 설정을 가져왔어요 (\(engineName))"
-        }
-    }
     @Published var notice: String?
+    @Published var imported = SharedStore.imported
+    /// AI 켜기/끄기 (끄면 AI 버튼을 숨김)
+    @Published var aiOn: Bool = (UserDefaults.standard.object(forKey: "kb.aiOn") as? Bool) ?? true
+    func setAI(_ on: Bool) { aiOn = on; UserDefaults.standard.set(on, forKey: "kb.aiOn"); screen = .home }
+
+    /// 시스템 '붙여넣기' 버튼으로 받은 글 (묻는 창 없음)
+    /// Morago 설정이면 가져오고, 아니면 상대 메시지로 번역 + 답장 추천
+    func pasted(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        if t.hasPrefix(SharedStore.prefix) {
+            if SharedStore.importString(t) {
+                targetID = SharedStore.theirLangID; UserDefaults.standard.set(targetID, forKey: "kb.target")
+                tone = SharedStore.tone
+                engineName = KeyboardAI.engineName
+                imported = true
+                error = nil
+                notice = "✓ Morago 설정을 가져왔어요 (\(engineName))"
+            }
+            return
+        }
+        translate(t)
+    }
 
     /// 입력칸에 쓴 글을 현지 말투로
     func makeLocal() {
@@ -108,6 +115,11 @@ final class KeyboardModel: ObservableObject {
         guard let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty else {
             error = "복사한 글이 없어요. 상대 메시지를 길게 눌러 복사해 주세요"; return
         }
+        translate(clip)
+    }
+
+    private func translate(_ clip: String) {
+        error = nil
         source = clip; screen = .incoming; options = []; translation = ""; busy = true
         Task {
             do { let (t, o) = try await KeyboardAI.incoming(clip, target: target, mine: mine); translation = t; options = o }
@@ -149,9 +161,12 @@ struct KeyboardView: View {
         VStack(spacing: 6) {
             topBar
             Group {
-                switch model.screen {
-                case .home: home
-                case .local, .incoming: results
+                if !model.aiOn { offView }
+                else {
+                    switch model.screen {
+                    case .home: home
+                    case .local, .incoming: results
+                    }
                 }
             }
             .frame(maxHeight: .infinity)
@@ -183,6 +198,12 @@ struct KeyboardView: View {
             }
             Spacer()
             Text(model.engineName).font(.system(size: 11)).foregroundStyle(.secondary)
+            Button { model.setAI(!model.aiOn) } label: {
+                Text(model.aiOn ? "AI 켜짐" : "AI 꺼짐").font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(model.aiOn ? .white : .secondary)
+                    .padding(.horizontal, 7).padding(.vertical, 4)
+                    .background(Capsule().fill(model.aiOn ? purple : Color.white))
+            }
         }
     }
 
@@ -198,13 +219,28 @@ struct KeyboardView: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
                     .background(RoundedRectangle(cornerRadius: 12).fill(purple))
             }
-            Button { model.translateClipboard() } label: {
-                Label("복사한 상대 메시지 번역 · 답장 추천", systemImage: "doc.on.clipboard")
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(purple)
-                    .frame(maxWidth: .infinity).padding(.vertical, 12)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
+            // 시스템 붙여넣기 버튼: 누를 때 '붙여넣기 허용' 창이 뜨지 않음
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("복사한 상대 메시지 번역 · 답장 추천").font(.system(size: 13, weight: .semibold)).foregroundStyle(purple)
+                    Text(model.imported ? "상대 메시지를 복사하고 옆 버튼을 누르세요" : "Morago 앱에서 '키보드에 설정 보내기' 후 옆 버튼을 누르면 설정도 가져와요")
+                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                PasteButtonView { model.pasted($0) }.frame(width: 110, height: 40)
             }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
         }
+    }
+
+    private var offView: some View {
+        VStack(spacing: 8) {
+            Text("Morago AI가 꺼져 있어요").font(.system(size: 14, weight: .semibold))
+            Text("다른 키보드로 바꾸려면 🌐를 누르세요. AI를 쓰려면 오른쪽 위 'AI 꺼짐'을 누르세요.")
+                .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var results: some View {
@@ -258,6 +294,45 @@ struct KeyboardView: View {
             label.foregroundStyle(.primary)
                 .frame(maxWidth: wide ? .infinity : 52, maxHeight: .infinity)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white).shadow(color: .black.opacity(0.15), radius: 0, y: 1))
+        }
+    }
+}
+
+
+/// 애플 시스템 붙여넣기 버튼 (사용자가 직접 누르므로 '붙여넣기 허용' 창이 뜨지 않음)
+struct PasteButtonView: UIViewRepresentable {
+    let onPaste: (String) -> Void
+    func makeUIView(context: Context) -> PasteHost { PasteHost(onPaste: onPaste) }
+    func updateUIView(_ v: PasteHost, context: Context) { v.onPaste = onPaste }
+}
+
+final class PasteHost: UIView {
+    var onPaste: (String) -> Void
+    init(onPaste: @escaping (String) -> Void) {
+        self.onPaste = onPaste
+        super.init(frame: .zero)
+        let cfg = UIPasteControl.Configuration()
+        cfg.displayMode = .iconAndLabel
+        cfg.cornerStyle = .capsule
+        cfg.baseBackgroundColor = UIColor(red: 0.56, green: 0.27, blue: 0.93, alpha: 1)
+        cfg.baseForegroundColor = .white
+        let c = UIPasteControl(configuration: cfg)
+        c.target = self
+        c.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(c)
+        NSLayoutConstraint.activate([
+            c.leadingAnchor.constraint(equalTo: leadingAnchor), c.trailingAnchor.constraint(equalTo: trailingAnchor),
+            c.topAnchor.constraint(equalTo: topAnchor), c.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: ["public.plain-text", "public.text", "public.utf8-plain-text"])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool { true }
+    override func paste(itemProviders: [NSItemProvider]) {
+        guard let p = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
+        _ = p.loadObject(ofClass: NSString.self) { obj, _ in
+            guard let s = obj as? String else { return }
+            DispatchQueue.main.async { self.onPaste(s) }
         }
     }
 }

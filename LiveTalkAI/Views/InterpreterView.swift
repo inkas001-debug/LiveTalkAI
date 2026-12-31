@@ -90,6 +90,58 @@ final class InterpreterViewModel: ObservableObject {
         }
         wire(legacyStreamer)
         if let m = modernStreamer { wire(m) }
+        let d = detector
+        legacyStreamer.onAudio = { d.feed($0) }
+        modernStreamer?.onAudio = { d.feed($0) }
+        detector.onReady = { [weak self] samples, rate in
+            Task { @MainActor in await self?.detected(samples, rate: rate) }
+        }
+    }
+
+    // MARK: 상대 언어 자동 감지 (Gemini)
+    private let detector = SpokenLanguageDetector()
+    private var lastTextAt = Date()
+    private var detectTimer: Timer?
+    private var detecting = false
+
+    private var canAutoDetect: Bool { settings.autoDetectLang && KeychainStore.hasKey(.gemini) }
+
+    /// 시작할 때와, 말이 들리는데 한동안 글자가 안 나올 때 감지
+    private func beginAutoDetect() {
+        detectTimer?.invalidate(); detectTimer = nil
+        guard canAutoDetect else { detector.disarm(); return }
+        lastTextAt = Date()
+        hookInternalSink()
+        detector.arm()
+        detectTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, !self.myTurn, !self.detecting, !self.detector.isArmed else { return }
+                if Date().timeIntervalSince(self.lastTextAt) > 12 { self.detector.arm() }
+            }
+        }
+    }
+
+    private func endAutoDetect() {
+        detectTimer?.invalidate(); detectTimer = nil
+        detector.disarm()
+    }
+
+    /// 🎧 내부 소리는 음성인식이 직접 받으므로 감지기에도 나눠 줌
+    private func hookInternalSink() {
+        guard ExternalAudio.active, let inner = ExternalAudio.sink else { return }
+        let d = detector
+        ExternalAudio.sink = { b in inner(b); d.feed(b) }
+    }
+
+    private func detected(_ samples: [Float], rate: Double) async {
+        guard isRunning, !myTurn else { return }
+        detecting = true
+        defer { detecting = false; lastTextAt = Date() }
+        guard let lang = await SpokenLanguageDetector.ask(samples, rate: rate) else { return }
+        guard isRunning, !myTurn, lang.id != settings.theirLangID, lang.id != settings.myLangID else { return }
+        hint = "🌐 \(lang.name)로 들려서 바꿨어요"
+        settings.theirLangID = lang.id
+        restart()
     }
 
     private func wire(_ streamer: Transcribing) {
@@ -152,6 +204,7 @@ final class InterpreterViewModel: ObservableObject {
 
             UIApplication.shared.isIdleTimerDisabled = true
             observeRouteChanges()
+            beginAutoDetect()
         } catch {
             errorMessage = error.localizedDescription
             streamer.stop()
@@ -181,6 +234,7 @@ final class InterpreterViewModel: ObservableObject {
     }
 
     func stop() {
+        endAutoDetect()
         Speaker.shared.stop()
         if isRunning { streamer.flushNow() }   // 말하던 문장까지 번역(글자만)
         streamer.stop()
@@ -291,6 +345,7 @@ final class InterpreterViewModel: ObservableObject {
     // MARK: 말하는 중 실시간 번역 (애플 내장, 무료)
 
     private func handlePartial(_ text: String) {
+        if !text.isEmpty { lastTextAt = Date() }
         partial = text
         guard !text.isEmpty else {
             pendingPartial = nil
@@ -340,7 +395,8 @@ final class InterpreterViewModel: ObservableObject {
     private func restart() {
         streamer.stop()
         do {
-            routeInfo = try AudioRouteManager.configure(micMode: settings.micMode)
+            if internalMode { try configureInternalAudio() }
+            else { routeInfo = try AudioRouteManager.configure(micMode: settings.micMode) }
         } catch {
             errorMessage = error.localizedDescription
             stop()
@@ -349,6 +405,7 @@ final class InterpreterViewModel: ObservableObject {
         Task {
             do {
                 try await startRecognizer()
+                hookInternalSink()
             } catch {
                 errorMessage = error.localizedDescription
                 stop()
@@ -374,6 +431,7 @@ final class InterpreterViewModel: ObservableObject {
 
     /// 확정 문장: 원문을 최종본으로 바꾸고 번역
     private func handleFinal(_ text: String, mine: Bool) {
+        lastTextAt = Date()
         let id: UUID
         if pendingLines.isEmpty {
             let line = Line(original: text, translated: "번역 중…", mine: mine)
