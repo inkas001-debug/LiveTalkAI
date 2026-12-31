@@ -22,6 +22,7 @@ struct GlassesView: View {
                             Text("연결됨").font(.caption.bold()).foregroundStyle(.green)
                         }
                         Button("정보 새로 읽기") { g.refreshInfo() }
+                        Button("진단 (기록에 결과가 남아요)") { g.diagnose() }
                         Button("연결 끊기", role: .destructive) { g.disconnect() }
                     } else {
                         Button {

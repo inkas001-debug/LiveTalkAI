@@ -43,6 +43,7 @@ final class GlassesManager: NSObject, ObservableObject {
     func setUp() {
         guard !started else { return }
         started = true
+        QCSDKManager.shareInstance().debug = true
         central.delegate = self
         QCSDKManager.shareInstance().delegate = self
         add("블루투스 준비")
@@ -122,6 +123,29 @@ final class GlassesManager: NSObject, ObservableObject {
             self.waitingPhoto = false
             self.add("AI 사진이 오지 않았어요 (이 안경이 블루투스 사진 전송을 지원하지 않을 수 있어요)")
         }
+    }
+
+    /// 진단: 안경이 가진 블루투스 서비스와, 명령에 대한 응답을 기록에 남김
+    func diagnose() {
+        guard let p = central.connectedPeripheral else { add("진단: 연결된 안경 없음"); return }
+        add("진단 시작 · 상태 \(p.state.rawValue) · 명령 가능 \(QCSDKCmdCreator.isPeripheralFreeNow() ? "예" : "아니오(바쁨)")")
+        for s in p.services ?? [] {
+            let ch = (s.characteristics ?? []).map { $0.uuid.uuidString.suffix(4) }.joined(separator: ",")
+            add("서비스 \(s.uuid.uuidString) [\(ch)]")
+        }
+        add("SDK가 찾는 서비스: \(QCSDKSERVERUUID1) / \(QCSDKSERVERUUID2)")
+        QCSDKCmdCreator.getDeviceMacAddressSuccess({ [weak self] mac in
+            Task { @MainActor in self?.add("MAC 응답: \(mac ?? "-")") }
+        }, fail: { [weak self] in Task { @MainActor in self?.add("MAC 응답 없음") } })
+        QCSDKCmdCreator.getDeviceVersionInfoSuccess({ [weak self] hw, fw, a, b in
+            Task { @MainActor in self?.add("버전 응답: \(hw) / \(fw) / \(a) / \(b)") }
+        }, fail: { [weak self] in Task { @MainActor in self?.add("버전 응답 없음") } })
+        QCSDKCmdCreator.getDeviceBattery({ [weak self] b, c in
+            Task { @MainActor in self?.add("배터리 응답: \(b)% \(c ? "충전 중" : "")") }
+        }, fail: { [weak self] in Task { @MainActor in self?.add("배터리 응답 없음") } })
+        QCSDKCmdCreator.getDeviceMedia({ [weak self] ph, vi, au, size in
+            Task { @MainActor in self?.add("미디어 응답: 사진 \(ph) · 영상 \(vi) · 녹음 \(au)") }
+        }, fail: { [weak self] in Task { @MainActor in self?.add("미디어 응답 없음") } })
     }
 
     func add(_ s: String) {

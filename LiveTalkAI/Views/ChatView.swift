@@ -167,7 +167,8 @@ final class ChatViewModel: ObservableObject {
 
         Task {
             do {
-                let reply = try await AIClient.complete(engine: engine, model: model, system: system, turns: turns)
+                let reply = try await completeWithFallback(engine: engine, model: model, system: system, turns: turns,
+                                                           hasImages: !jpegs.isEmpty)
                 let m = Message(role: "assistant", text: reply.trimmed)
                 messages.append(m)
                 if settings.speakChatReply { play(m) }
@@ -175,6 +176,32 @@ final class ChatViewModel: ObservableObject {
                 messages.append(Message(role: "assistant", text: "⚠️ " + error.localizedDescription, isError: true))
             }
             busy = false
+        }
+    }
+
+    /// AI가 붐비거나(503·429·500) 잠깐 실패하면: 한 번 더 시도 → 키가 있는 다른 엔진으로 답함
+    private func completeWithFallback(engine: Engine, model: String, system: String, turns: [AITurn], hasImages: Bool) async throws -> String {
+        func busy(_ e: Error) -> Bool {
+            if case AIError.http(let code, let msg) = e {
+                return [429, 500, 502, 503, 504].contains(code) || msg.lowercased().contains("demand") || msg.lowercased().contains("overload")
+            }
+            return (e as? URLError) != nil
+        }
+        do {
+            return try await AIClient.complete(engine: engine, model: model, system: system, turns: turns)
+        } catch let first where busy(first) {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if let r = try? await AIClient.complete(engine: engine, model: model, system: system, turns: turns) { return r }
+            // 다른 엔진 (사진이 있으면 사진을 볼 수 있는 엔진만)
+            let others: [Engine] = [.gemini, .openai, .claude, .deepseek].filter {
+                $0 != engine && KeychainStore.hasKey($0) && !(hasImages && $0 == .deepseek)
+            }
+            for e in others {
+                if let r = try? await AIClient.complete(engine: e, model: settings.chatModel(for: e), system: system, turns: turns) {
+                    return r + "\n\n_(\(engine.shortTitle)가 붐벼서 \(e.shortTitle)로 답했어요)_"
+                }
+            }
+            throw first
         }
     }
 
