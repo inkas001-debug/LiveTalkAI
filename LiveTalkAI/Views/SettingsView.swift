@@ -11,6 +11,13 @@ struct SettingsView: View {
     @State private var testing = false
     @State private var testMessage: String?
 
+    private func sendToKeyboard() {
+        settings.syncShared()
+        UIPasteboard.general.string = SharedStore.exportString()
+        let name = settings.aiRefine ? settings.refineEngine.shortTitle : "애플 AI"
+        kbMessage = "키보드용 설정(\(name))을 복사했어요. 채팅 앱에서 Morago 키보드의 보라색 '붙여넣기'를 한 번 누르면 키보드도 \(name)로 바뀝니다."
+    }
+
     private func testEngine() {
         let e = settings.refineEngine
         guard KeychainStore.hasKey(e) else { testMessage = "\(e.shortTitle) API 키를 먼저 넣어 주세요"; return }
@@ -41,6 +48,8 @@ struct SettingsView: View {
         .navigationTitle("설정")
         .navigationBarTitleDisplayMode(.inline)
         .onReceive(NotificationCenter.default.publisher(for: .aiUsageChanged)) { _ in usageTick += 1 }
+        // 엔진을 바꾸면 키보드용 설정도 바로 복사해 둠 → 키보드에서 '붙여넣기' 한 번이면 같은 엔진
+        .onChange(of: settings.refineEngine) { sendToKeyboard() }
     }
 
     // MARK: Morago 키보드 (채팅 도우미)
@@ -54,14 +63,10 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Text("쓰는 법: 평소 키보드로 한국어 답장을 쓰고 🌐로 Morago 키보드로 바꾼 뒤 '현지 말로 바꾸기' → 골라서 누르면 입력칸의 글이 바뀝니다.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Text("키보드 오른쪽 위가 '애플 AI'로 보이면: 아래 '키보드에 설정 보내기'를 누른 뒤 Morago 키보드의 보라색 '붙여넣기' 버튼을 누르면 언어·AI 키를 가져갑니다.")
+                Text("키보드 오른쪽 위 엔진 이름이 여기서 고른 엔진과 다르면: 아래 '키보드에 설정 보내기'를 누른 뒤 Morago 키보드의 보라색 '붙여넣기' 버튼을 누르면 언어·AI 키를 가져갑니다.")
                     .font(.footnote).foregroundStyle(Color.orange)
             }
-            Button("키보드에 설정 보내기 (언어·AI 키)") {
-                settings.syncShared()
-                UIPasteboard.general.string = SharedStore.exportString()
-                kbMessage = "복사했어요. 채팅 앱에서 Morago 키보드의 보라색 '붙여넣기' 버튼을 누르면 가져갑니다."
-            }
+            Button("키보드에 설정 보내기 (언어·AI 키)") { sendToKeyboard() }
             if let kbMessage { Text(kbMessage).font(.footnote).foregroundStyle(Color.purple) }
             Button("아이폰 설정 열기") {
                 if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }

@@ -222,19 +222,8 @@ struct KeyboardView: View {
                     .background(Capsule().fill(Color.white))
             }
             Spacer()
-            Menu {
-                ForEach(KeyboardAI.choices, id: \.id) { c in
-                    Button { model.pickEngine(c.id) } label: {
-                        if c.name == model.engineName { Label(c.name, systemImage: "checkmark") } else { Text(c.name) }
-                    }
-                }
-            } label: {
-                HStack(spacing: 2) {
-                    Text(model.engineName).font(.system(size: 11, weight: .semibold))
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
-                }
-                .foregroundStyle(.secondary)
-            }
+            // 설정에서 고른 엔진 (앱의 '키보드에 설정 보내기'로 받음)
+            Text(model.engineName).font(.system(size: 11)).foregroundStyle(.secondary)
             Button { model.setAI(!model.aiOn) } label: {
                 Text(model.aiOn ? "AI 켜짐" : "AI 꺼짐").font(.system(size: 11, weight: .bold))
                     .foregroundStyle(model.aiOn ? .white : .secondary)

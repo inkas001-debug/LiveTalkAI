@@ -149,7 +149,8 @@ final class ChatViewModel: ObservableObject {
         errorMessage = nil
         busy = true
 
-        let engine = settings.chatEngine
+        // 설정에서 고른 AI 엔진을 그대로 씀
+        let engine = settings.refineEngine == .apple ? Engine.gemini : settings.refineEngine
         let model = settings.chatModel(for: engine)
         let system = settings.chatSystemPrompt
         let turns = buildTurns()
@@ -257,15 +258,16 @@ struct ChatView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
-                    Picker("AI 엔진", selection: $settings.chatEngine) {
-                        ForEach(Engine.aiEngines) { e in Text(e.title).tag(e) }
-                    }
-                    Divider()
                     Button { selecting = true; selected.removeAll() } label: { Label("선택해서 지우기", systemImage: "checkmark.circle") }
                         .disabled(vm.messages.isEmpty)
                     Toggle(isOn: $settings.speakChatReply) { Label("답변 자동으로 읽기", systemImage: "speaker.wave.2") }
                 } label: {
-                    Label(settings.chatEngine.shortTitle, systemImage: "cpu").labelStyle(.titleAndIcon).font(.footnote)
+                    // 설정의 AI 엔진 이름만 보여 줌 (따로 고르지 않음)
+                    HStack(spacing: 3) {
+                        Text(settings.refineEngine == .apple ? Engine.gemini.shortTitle : settings.refineEngine.shortTitle)
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .font(.footnote)
                 }
                 // 대화 목록
                 Button { showList = true } label: { Image(systemName: "bubble.left.and.bubble.right") }
