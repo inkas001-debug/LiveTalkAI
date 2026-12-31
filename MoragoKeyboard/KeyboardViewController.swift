@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import NaturalLanguage
 
 /// Morago 키보드: 채팅 입력칸에 한국어로 쓴 글 → 현지 말투로 바꿔 넣기, 복사한 상대 메시지 번역 + 답장 넣기
 final class KeyboardViewController: UIInputViewController {
@@ -90,7 +91,31 @@ final class KeyboardModel: ObservableObject {
             }
             return
         }
+        detectLanguage(t)
         translate(t)
+    }
+
+    /// 붙여 넣은 상대 메시지의 언어를 알아내서 키보드 언어를 바꿈 (기기 안에서, 인터넷 없이)
+    private func detectLanguage(_ t: String) {
+        let letters = t.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+        guard letters >= 2 else { return }
+        let r = NLLanguageRecognizer()
+        r.processString(t)
+        guard let (lang, p) = r.languageHypotheses(withMaximum: 1).first, p >= 0.6 else { return }
+        let raw = lang.rawValue
+        let id: String
+        if raw == "zh-Hant" { id = "zh-Hant" }
+        else if raw.hasPrefix("zh") { id = "zh" }
+        else { id = String(raw.prefix(2)) }
+        guard id != mine.id, id != targetID, KLang.all.contains(where: { $0.id == id }) else { return }
+        setTarget(id)
+        notice = "🌐 \(KLang.find(id).name)로 바꿨어요"
+    }
+
+    func pickEngine(_ e: String) {
+        SharedStore.pickEngine(e)
+        engineName = KeyboardAI.engineName
+        notice = "✓ \(engineName)로 바꿨어요"
     }
 
     /// 입력칸에 쓴 글을 현지 말투로
@@ -197,7 +222,19 @@ struct KeyboardView: View {
                     .background(Capsule().fill(Color.white))
             }
             Spacer()
-            Text(model.engineName).font(.system(size: 11)).foregroundStyle(.secondary)
+            Menu {
+                ForEach(KeyboardAI.choices, id: \.id) { c in
+                    Button { model.pickEngine(c.id) } label: {
+                        if c.name == model.engineName { Label(c.name, systemImage: "checkmark") } else { Text(c.name) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 2) {
+                    Text(model.engineName).font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                }
+                .foregroundStyle(.secondary)
+            }
             Button { model.setAI(!model.aiOn) } label: {
                 Text(model.aiOn ? "AI 켜짐" : "AI 꺼짐").font(.system(size: 11, weight: .bold))
                     .foregroundStyle(model.aiOn ? .white : .secondary)
@@ -253,6 +290,7 @@ struct KeyboardView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
+                    if let n = model.notice { Text(n).font(.system(size: 11, weight: .semibold)).foregroundStyle(purple) }
                     Text(model.source).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3)
                     if model.screen == .incoming && !model.translation.isEmpty {
                         Text(model.translation).font(.system(size: 15, weight: .semibold))

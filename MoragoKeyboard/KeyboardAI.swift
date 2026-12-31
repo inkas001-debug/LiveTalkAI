@@ -18,6 +18,16 @@ enum KeyboardAI {
         return "애플 AI"
     }
 
+    /// 키보드에서 고를 수 있는 엔진 (키가 있는 것 + 애플 AI)
+    static var choices: [(id: String, name: String)] {
+        var out: [(String, String)] = []
+        for (e, n) in [("deepseek", "DeepSeek"), ("gemini", "Gemini"), ("openai", "ChatGPT"), ("claude", "Claude")] where !SharedStore.key(e).isEmpty {
+            out.append((e, n))
+        }
+        if appleAvailable { out.append(("apple", "애플 AI")) }
+        return out
+    }
+
     static func toneText() -> String {
         switch SharedStore.tone { case "polite": return "polite"; case "work": return "professional"; default: return "casual and friendly" }
     }
@@ -98,7 +108,7 @@ enum KeyboardAI {
     }
 
     private static func remote(_ e: String, key: String, system: String, prompt: String) async throws -> String {
-        let model = SharedStore.model
+        let model = SharedStore.model(for: e)
         var req: URLRequest
         var body: [String: Any]
         switch e {

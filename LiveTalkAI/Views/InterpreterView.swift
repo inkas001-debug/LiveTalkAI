@@ -1154,22 +1154,23 @@ struct InterpreterView: View {
 
                 Spacer()
 
-                Menu {
-                    Button {
-                        UIPasteboard.general.string = vm.originalText
-                        showToast("\(settings.theirLang.name) 자막을 복사했습니다")
-                    } label: {
-                        Label("\(settings.theirLang.name) 자막 복사", systemImage: "doc.on.doc")
-                    }
-                    .disabled(vm.lines.isEmpty && vm.partial.isEmpty)
-                    ShareLink(item: vm.transcriptText) {
-                        Label("자막 내보내기", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(vm.lines.isEmpty)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.primary)
+                // AI 대화 (말풍선 + ✨)
+                Button { vm.stop(); open(.chat) } label: {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(Color.purple)
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .offset(x: -4, y: 3)
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(Color.orange)
+                                .offset(x: 7, y: -6)
+                        }
                         .frame(width: 38, height: 38)
                         .background(Circle().fill(Color(.systemBackground)))
                         .shadow(color: .black.opacity(0.06), radius: 6, y: 2)

@@ -426,6 +426,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         synth.speak(u)
     }
 
+    var isSpeaking: Bool { synth.isSpeaking }
+
     func stop() {
         queue.removeAll()
         queueActive = false

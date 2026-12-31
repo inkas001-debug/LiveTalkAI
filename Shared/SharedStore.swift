@@ -22,6 +22,13 @@ enum SharedStore {
     /// apple / gemini / openai / claude / deepseek
     static var engine: String { get { get("engine") ?? "apple" } set { put(newValue, "engine") } }
     static var model: String { get { get("model") ?? "" } set { put(newValue, "model") } }
+    /// 앱에서 받은 모델은 그 엔진에서만 씀 (키보드에서 다른 엔진을 고르면 기본 모델)
+    static func model(for e: String) -> String {
+        let me = get("modelEngine") ?? get("engine") ?? ""
+        return me == e ? model : ""
+    }
+    /// 키보드에서 엔진을 직접 고름
+    static func pickEngine(_ e: String) { local.set(e, forKey: "kb.engine") }
     /// friend / polite / work
     static var tone: String { get { get("tone") ?? "friend" } set { put(newValue, "tone"); local.set(newValue, forKey: "kb.tone") } }
     static func key(_ engine: String) -> String { get("key.\(engine)") ?? "" }
@@ -32,7 +39,7 @@ enum SharedStore {
 
     /// 본 앱: 지금 설정을 글 하나로
     static func exportString() -> String {
-        var j: [String: String] = ["theirLang": theirLangID, "myLang": myLangID, "engine": engine, "model": model, "tone": tone]
+        var j: [String: String] = ["theirLang": theirLangID, "myLang": myLangID, "engine": engine, "model": model, "modelEngine": engine, "tone": tone]
         for e in ["gemini", "openai", "claude", "deepseek"] { j["key.\(e)"] = key(e) }
         let data = (try? JSONSerialization.data(withJSONObject: j)) ?? Data()
         return prefix + data.base64EncodedString()

@@ -5,16 +5,114 @@ import UIKit
 
 @MainActor
 final class ChatViewModel: ObservableObject {
-    struct Message: Identifiable {
-        let id = UUID()
-        let role: String          // "user" / "assistant"
+    struct Message: Identifiable, Codable, Equatable {
+        var id = UUID()
+        var role: String          // "user" / "assistant"
         var text: String
-        var images: [UIImage] = []
         var jpegs: [Data] = []
         var isError = false
+        var images: [UIImage] { jpegs.compactMap { UIImage(data: $0) } }
+        static func == (a: Message, b: Message) -> Bool { a.id == b.id && a.text == b.text }
+        enum CodingKeys: String, CodingKey { case id, role, text, jpegs, isError }
+        init(role: String, text: String, images: [UIImage] = [], jpegs: [Data] = [], isError: Bool = false) {
+            self.role = role; self.text = text; self.jpegs = jpegs; self.isError = isError
+        }
     }
 
-    @Published var messages: [Message] = []
+    /// 저장된 대화 한 개
+    struct Conversation: Identifiable, Codable {
+        var id = UUID()
+        var title: String
+        var date: Date
+        var messages: [Message]
+    }
+
+    @Published var messages: [Message] = [] { didSet { save() } }
+    @Published var conversations: [Conversation] = []
+    @Published var currentID = UUID()
+    @Published var playingID: UUID?
+    private var playTimer: Timer?
+
+    private static var folder: URL {
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("chats", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    private static var fileURL: URL { folder.appendingPathComponent("conversations.json") }
+
+    private func load() {
+        guard let d = try? Data(contentsOf: Self.fileURL),
+              let list = try? JSONDecoder().decode([Conversation].self, from: d) else { return }
+        conversations = list.sorted { $0.date > $1.date }
+        if let first = conversations.first { currentID = first.id; messages = first.messages }
+    }
+
+    private func save() {
+        guard !messages.isEmpty else { return }
+        let title = String((messages.first { $0.role == "user" }?.text ?? "새 대화").prefix(40))
+        if let i = conversations.firstIndex(where: { $0.id == currentID }) {
+            conversations[i].messages = messages
+            conversations[i].date = Date()
+            if conversations[i].title.isEmpty || conversations[i].title == "새 대화" { conversations[i].title = title }
+        } else {
+            conversations.insert(Conversation(id: currentID, title: title, date: Date(), messages: messages), at: 0)
+        }
+        persist()
+    }
+
+    private func persist() { try? JSONEncoder().encode(conversations).write(to: Self.fileURL, options: .atomic) }
+
+    /// 새 대화 시작 (지금 대화는 목록에 남음)
+    func newConversation() {
+        stopPlaying()
+        currentID = UUID()
+        messages = []
+        attachments = []
+        errorMessage = nil
+    }
+
+    func open(_ c: Conversation) {
+        stopPlaying()
+        currentID = c.id
+        messages = c.messages
+    }
+
+    func deleteConversations(_ ids: Set<UUID>) {
+        conversations.removeAll { ids.contains($0.id) }
+        persist()
+        if ids.contains(currentID) { newConversation() }
+    }
+
+    /// 고른 메시지 지우기
+    func deleteMessages(_ ids: Set<UUID>) {
+        if let p = playingID, ids.contains(p) { stopPlaying() }
+        messages.removeAll { ids.contains($0.id) }
+        if messages.isEmpty, let i = conversations.firstIndex(where: { $0.id == currentID }) {
+            conversations.remove(at: i); persist()
+        }
+    }
+
+    // MARK: 읽어 주기 (▶)
+    func play(_ m: Message) {
+        if playingID == m.id { stopPlaying(); return }
+        let text = Self.plainText(m.text)
+        let lang = LanguageDetect.detect(text)?.ttsCode ?? settings.myLang.ttsCode
+        Speaker.shared.preview(text, lang: lang, rate: settings.speechRate)
+        playingID = m.id
+        playTimer?.invalidate()
+        playTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self else { t.invalidate(); return }
+                if !Speaker.shared.isSpeaking { self.playingID = nil; t.invalidate() }
+            }
+        }
+    }
+
+    func stopPlaying() {
+        playTimer?.invalidate(); playTimer = nil
+        if playingID != nil { Speaker.shared.stop() }
+        playingID = nil
+    }
     @Published var input = ""
     @Published var attachments: [UIImage] = []
     @Published var busy = false
@@ -26,6 +124,7 @@ final class ChatViewModel: ObservableObject {
     private let settings = AppSettings.shared
 
     init() {
+        load()
         streamer.silenceInterval = 1.5
         streamer.onPartial = { [weak self] text in
             MainActor.assumeIsolated { self?.partial = text }
@@ -58,10 +157,9 @@ final class ChatViewModel: ObservableObject {
         Task {
             do {
                 let reply = try await AIClient.complete(engine: engine, model: model, system: system, turns: turns)
-                messages.append(Message(role: "assistant", text: reply.trimmed))
-                if settings.speakChatReply {
-                    Speaker.shared.speak(Self.plainText(reply), lang: settings.myLang.ttsCode, rate: settings.speechRate)
-                }
+                let m = Message(role: "assistant", text: reply.trimmed)
+                messages.append(m)
+                if settings.speakChatReply { play(m) }
             } catch {
                 messages.append(Message(role: "assistant", text: "⚠️ " + error.localizedDescription, isError: true))
             }
@@ -85,12 +183,7 @@ final class ChatViewModel: ObservableObject {
         return turns
     }
 
-    func clear() {
-        Speaker.shared.stop()
-        messages.removeAll()
-        attachments.removeAll()
-        errorMessage = nil
-    }
+    func clear() { newConversation() }
 
     // MARK: 음성 입력
 
@@ -148,51 +241,79 @@ struct ChatView: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject var vm: ChatViewModel
     @FocusState private var focused: Bool
+    @State private var selecting = false
+    @State private var selected = Set<UUID>()
+    @State private var showList = false
+    @State private var confirmDelete = false
 
     var body: some View {
         VStack(spacing: 0) {
-            ExternalAIBar(textToCopy: vm.input)
             messageList
-            Divider()
-            inputBar
+            if selecting { selectionBar } else { Divider(); inputBar }
         }
+        .background(Color(.systemGroupedBackground).opacity(0.5))
         .navigationTitle("AI 대화")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     Picker("AI 엔진", selection: $settings.chatEngine) {
-                        ForEach(Engine.aiEngines) { e in
-                            Text(e.title).tag(e)
-                        }
+                        ForEach(Engine.aiEngines) { e in Text(e.title).tag(e) }
                     }
+                    Divider()
+                    Button { selecting = true; selected.removeAll() } label: { Label("선택해서 지우기", systemImage: "checkmark.circle") }
+                        .disabled(vm.messages.isEmpty)
+                    Toggle(isOn: $settings.speakChatReply) { Label("답변 자동으로 읽기", systemImage: "speaker.wave.2") }
                 } label: {
-                    Label(settings.chatEngine.shortTitle, systemImage: "cpu")
-                        .labelStyle(.titleAndIcon)
-                        .font(.footnote)
+                    Label(settings.chatEngine.shortTitle, systemImage: "cpu").labelStyle(.titleAndIcon).font(.footnote)
                 }
-                Button {
-                    vm.clear()
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                }
-                .disabled(vm.messages.isEmpty)
+                // 대화 목록
+                Button { showList = true } label: { Image(systemName: "bubble.left.and.bubble.right") }
+                // 새 대화
+                Button { vm.newConversation() } label: { Image(systemName: "square.and.pencil") }
+                    .disabled(vm.messages.isEmpty)
             }
         }
-        .onDisappear { vm.stopListening() }
+        .sheet(isPresented: $showList) { ChatListView(vm: vm) }
+        .confirmationDialog("고른 \(selected.count)개 메시지를 지울까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("삭제", role: .destructive) { vm.deleteMessages(selected); selected.removeAll(); selecting = false }
+            Button("취소", role: .cancel) {}
+        }
+        .onDisappear { vm.stopListening(); vm.stopPlaying() }
+    }
+
+    private var selectionBar: some View {
+        HStack {
+            Button { selecting = false; selected.removeAll() } label: {
+                Label("나가기", systemImage: "arrowshape.turn.up.left")
+            }
+            .foregroundStyle(.secondary)
+            Spacer()
+            Button {
+                if selected.count == vm.messages.count { selected.removeAll() } else { selected = Set(vm.messages.map(\.id)) }
+            } label: {
+                Label("전체 선택", systemImage: selected.count == vm.messages.count && !selected.isEmpty ? "checkmark.circle.fill" : "circle")
+            }
+            .foregroundStyle(.primary)
+            Spacer()
+            Button(role: .destructive) { confirmDelete = true } label: { Label("삭제", systemImage: "trash") }
+                .disabled(selected.isEmpty)
+        }
+        .padding(.horizontal, 28).padding(.vertical, 14)
+        .background(.bar)
     }
 
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 10) {
+                LazyVStack(spacing: 14) {
                     if vm.messages.isEmpty {
                         VStack(spacing: 8) {
-                            Image(systemName: "sparkles")
+                            Image(systemName: "bubble.left.and.text.bubble.right")
                                 .font(.system(size: 44))
-                                .foregroundStyle(.secondary)
-                            Text("글이나 음성으로 질문하세요.")
-                            Text("+ 버튼으로 사진을 찍거나 앨범·파일의 사진을 넣을 수 있습니다.")
+                                .foregroundStyle(Color.purple.opacity(0.6))
+                            Text("글이나 음성으로 AI와 대화하세요.")
+                            Text("+ 버튼으로 사진을 넣을 수 있고, 답변은 ▶로 다시 들을 수 있어요.")
                         }
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -200,7 +321,19 @@ struct ChatView: View {
                         .padding(.top, 60)
                     }
                     ForEach(vm.messages) { m in
-                        MessageBubble(message: m)
+                        HStack(alignment: .center, spacing: 10) {
+                            if selecting {
+                                Image(systemName: selected.contains(m.id) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title2)
+                                    .foregroundStyle(selected.contains(m.id) ? Color.purple : Color.secondary)
+                            }
+                            MessageBubble(message: m, playing: vm.playingID == m.id) { vm.play(m) }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            guard selecting else { return }
+                            if selected.contains(m.id) { selected.remove(m.id) } else { selected.insert(m.id) }
+                        }
                     }
                     if vm.busy {
                         HStack(spacing: 8) {
@@ -214,9 +347,11 @@ struct ChatView: View {
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
+            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             .onChange(of: vm.messages.count) {
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
             }
+            .onChange(of: vm.currentID) { proxy.scrollTo("bottom", anchor: .bottom) }
             .onChange(of: vm.busy) {
                 proxy.scrollTo("bottom", anchor: .bottom)
             }
@@ -294,6 +429,8 @@ struct ChatView: View {
 
 struct MessageBubble: View {
     let message: ChatViewModel.Message
+    var playing = false
+    var onPlay: () -> Void = {}
     private var isUser: Bool { message.role == "user" }
 
     private var attributed: AttributedString {
@@ -313,30 +450,75 @@ struct MessageBubble: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 if !message.text.isEmpty {
-                    Text(attributed)
-                        .padding(10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(isUser ? Color.blue : Color(.secondarySystemBackground))
-                        )
-                        .foregroundStyle(isUser ? Color.white : (message.isError ? Color.red : Color.primary))
-                        .textSelection(.enabled)
-                        .contextMenu {
-                            Button {
-                                UIPasteboard.general.string = message.text
-                            } label: {
-                                Label("복사", systemImage: "doc.on.doc")
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(attributed)
+                            .font(.system(size: 17))
+                            .lineSpacing(5)
+                            .foregroundStyle(message.isError ? Color.red : Color.primary)
+                            .textSelection(.enabled)
+                        if !isUser && !message.isError {
+                            Button(action: onPlay) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: playing ? "stop.circle" : "play.circle").font(.system(size: 24))
+                                    Image(systemName: "waveform").font(.system(size: 18))
+                                        .symbolEffect(.variableColor.iterative, isActive: playing)
+                                }
+                                .foregroundStyle(playing ? Color.purple : Color.primary)
                             }
-                            Button {
-                                let s = AppSettings.shared
-                                Speaker.shared.speak(ChatViewModel.plainText(message.text), lang: s.myLang.ttsCode, rate: s.speechRate)
-                            } label: {
-                                Label("읽어 주기", systemImage: "speaker.wave.2")
-                            }
+                            .buttonStyle(.borderless)
                         }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(isUser ? Color(red: 0.92, green: 0.90, blue: 1.0) : Color(.systemBackground))
+                    )
+                    .contextMenu {
+                        Button { UIPasteboard.general.string = message.text } label: { Label("복사", systemImage: "doc.on.doc") }
+                        Button(action: onPlay) { Label("읽어 주기", systemImage: "speaker.wave.2") }
+                    }
                 }
             }
             if !isUser { Spacer(minLength: 40) }
+        }
+    }
+}
+
+/// 저장된 대화 목록
+struct ChatListView: View {
+    @ObservedObject var vm: ChatViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Button {
+                    vm.newConversation(); dismiss()
+                } label: { Label("새 대화", systemImage: "square.and.pencil") }
+                Section("대화 목록") {
+                    if vm.conversations.isEmpty {
+                        Text("아직 저장된 대화가 없어요").foregroundStyle(.secondary)
+                    }
+                    ForEach(vm.conversations) { c in
+                        Button {
+                            vm.open(c); dismiss()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(c.title).font(.body.weight(c.id == vm.currentID ? .bold : .regular)).foregroundStyle(.primary).lineLimit(1)
+                                Text("\(c.date.formatted(date: .abbreviated, time: .shortened)) · \(c.messages.count)개")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .onDelete { idx in vm.deleteConversations(Set(idx.map { vm.conversations[$0].id })) }
+                }
+            }
+            .navigationTitle("대화 목록")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .topBarTrailing) { Button("닫기") { dismiss() } }
+            }
         }
     }
 }

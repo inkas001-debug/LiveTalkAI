@@ -9,11 +9,12 @@ struct HomeView: View {
     @StateObject private var interpreter = InterpreterViewModel()
     @StateObject private var conversation = ConversationViewModel()
     @StateObject private var smartTalk = SmartTalkViewModel()
+    @StateObject private var chat = ChatViewModel()
     @Environment(\.scenePhase) private var scenePhase
     @State private var webURL: ExternalAIBar.IdentifiableURL?
 
     enum Route: Hashable {
-        case interpreter, conversation, smartTalk, photo, settings
+        case interpreter, conversation, smartTalk, photo, settings, chat
     }
 
     /// 세로 폰은 2칸, 가로·태블릿은 화면 폭에 맞게 3~4칸
@@ -32,6 +33,7 @@ struct HomeView: View {
                 case .smartTalk: SmartTalkView(vm: smartTalk)
                 case .photo: PhotoTranslateView()
                 case .settings: SettingsView()
+                case .chat: ChatView(vm: chat)
                 }
             }
         }
@@ -72,6 +74,7 @@ struct HomeView: View {
                 case .smartTalk: SmartTalkView(vm: smartTalk)
                 case .photo: PhotoTranslateView()
                 case .settings: SettingsView()
+                case .chat: ChatView(vm: chat)
                 }
             }
         }
@@ -97,6 +100,7 @@ struct HomeView: View {
         conversation.cancelListening()
         smartTalk.cancelListening()
         smartTalk.stopPlayback()
+        chat.stopListening()
         Speaker.shared.stop()
         let s = AVAudioSession.sharedInstance()
         try? s.overrideOutputAudioPort(.none)
