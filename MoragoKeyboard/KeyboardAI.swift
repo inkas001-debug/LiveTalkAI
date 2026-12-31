@@ -25,7 +25,7 @@ enum KeyboardAI {
     /// 한국어(또는 아무 말) → 현지 사람이 채팅에서 쓰는 말 3가지
     static func localOptions(_ korean: String, target: KLang, mine: KLang) async throws -> [Option] {
         let system = "You help a \(mine.english) speaker chat in \(target.english). Rewrite the message the way local people really text in \(target.english)-speaking countries today: everyday chat wording, natural endings, emoji only if locals would use them. Tone: \(toneText()). Never add meaning."
-        let prompt = "Message: \(korean)\n\nGive exactly 3 different versions in \(target.english), most natural first. Reply with exactly 3 lines in this format and nothing else:\n<text> ||| <short style label in \(mine.english)> ||| <back-translation in \(mine.english)>"
+        let prompt = "Message: \(korean)\n\nGive exactly 3 different versions in \(target.english), most natural first. Reply with exactly 3 lines and nothing else. Each line: the message itself, then |||, then a short style label in \(mine.english), then |||, then its meaning in \(mine.english). No tags, no numbering, no quotes."
         let out = try await ask(system: system, prompt: prompt)
         return parse(out)
     }
@@ -33,7 +33,7 @@ enum KeyboardAI {
     /// 상대 메시지 → 내 말 번역 + 답장 3가지 (상대 언어)
     static func incoming(_ text: String, target: KLang, mine: KLang) async throws -> (String, [Option]) {
         let system = "You help a \(mine.english) speaker understand and answer chat messages in \(target.english). Tone of replies: \(toneText())."
-        let prompt = "Message received: \(text)\n\nLine 1: TRANSLATION ||| <natural \(mine.english) translation>\nThen exactly 3 lines of short natural replies written in \(target.english) the way locals text:\n<reply> ||| <style label in \(mine.english)> ||| <back-translation in \(mine.english)>\nReply with these 4 lines only."
+        let prompt = "Message received: \(text)\n\nLine 1: TRANSLATION ||| (natural \(mine.english) translation)\nThen exactly 3 lines of short natural replies written in \(target.english) the way locals text. Each line: the reply itself, then |||, then a short style label in \(mine.english), then |||, then its meaning in \(mine.english). No tags, no numbering, no quotes.\nReply with these 4 lines only."
         let out = try await ask(system: system, prompt: prompt)
         var tr = ""
         var rest: [String] = []
@@ -44,11 +44,24 @@ enum KeyboardAI {
         return (tr, parse(rest.joined(separator: "\n")))
     }
 
+    /// AI가 형식 안내 글자(<reply>, <text>, "Reply:" 등)를 그대로 붙여 보내는 경우가 있어 떼어 냄
+    private static func clean(_ raw: String) -> String {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for _ in 0..<2 {
+            t = t.replacingOccurrences(of: #"^\s*<\s*/?\s*(reply|text|translation|style|label|back-?translation|답장|번역)[^>]*>\s*"#,
+                                       with: "", options: [.regularExpression, .caseInsensitive])
+            t = t.replacingOccurrences(of: #"\s*<\s*/\s*(reply|text)\s*>\s*$"#, with: "", options: [.regularExpression, .caseInsensitive])
+            t = t.replacingOccurrences(of: #"^\s*(reply|text|option|답장)\s*\d*\s*[:：]\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        if t.hasPrefix("<") && t.hasSuffix(">") { t = String(t.dropFirst().dropLast()) }
+        return t.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”' ").union(.whitespacesAndNewlines))
+    }
+
     private static func parse(_ out: String) -> [Option] {
         out.split(separator: "\n").compactMap { line -> Option? in
             var l = String(line).trimmingCharacters(in: .whitespaces)
             l = l.replacingOccurrences(of: #"^(\d+[\.\)]|[-*•])\s*"#, with: "", options: .regularExpression)
-            let p = l.components(separatedBy: "|||").map { $0.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+            let p = l.components(separatedBy: "|||").map { clean($0) }
             guard let t = p.first, !t.isEmpty else { return nil }
             return Option(text: t, style: p.count > 1 ? p[1] : "", meaning: p.count > 2 ? p[2] : "")
         }.prefix(3).map { $0 }
