@@ -97,7 +97,9 @@ final class ChatViewModel: ObservableObject {
         if playingID == m.id { stopPlaying(); return }
         let text = Self.plainText(m.text)
         let lang = LanguageDetect.detect(text)?.ttsCode ?? settings.myLang.ttsCode
-        Speaker.shared.preview(text, lang: lang, rate: settings.speechRate)
+        Speaker.shared.stop()
+        outputInfo = "답변: " + AudioDevices.prepareOutput(speakerChoice)
+        Speaker.shared.speak(text, lang: lang, rate: settings.speechRate, toSpeaker: speakerChoice == .phone)
         playingID = m.id
         playTimer?.invalidate()
         playTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
@@ -125,9 +127,16 @@ final class ChatViewModel: ObservableObject {
 
     private let streamer = SpeechStreamer()
     /// 🕶 안경(블루투스) 마이크로 듣기
-    @Published var glassesMic: Bool = UserDefaults.standard.bool(forKey: "chat.glassesMic") {
-        didSet { UserDefaults.standard.set(glassesMic, forKey: "chat.glassesMic") }
+    /// 마이크 · 답변 스피커 고르기
+    @Published var micChoice: AudioChoice = AudioChoice(rawValue: UserDefaults.standard.string(forKey: "chat.mic") ?? "") ?? .glasses {
+        didSet { UserDefaults.standard.set(micChoice.rawValue, forKey: "chat.mic") }
     }
+    @Published var speakerChoice: AudioChoice = AudioChoice(rawValue: UserDefaults.standard.string(forKey: "chat.speaker") ?? "") ?? .glasses {
+        didSet { UserDefaults.standard.set(speakerChoice.rawValue, forKey: "chat.speaker") }
+    }
+    @Published var outputInfo = ""
+    /// 예전 '안경 마이크' 스위치 자리 (안경 연결 중이면 안경 마이크를 고른 것으로)
+    var glassesMic: Bool { micChoice == .glasses }
     @Published var route = ""
     private let settings = AppSettings.shared
 
@@ -141,7 +150,6 @@ final class ChatViewModel: ObservableObject {
         // 안경에서 "Hey Cyan" → 안경(블루투스) 마이크로 바로 듣기 시작
         GlassesManager.shared.onWake = { [weak self] in
             guard let self, !self.listening, !self.busy else { return }
-            self.glassesMic = true
             self.wakeMode = true
             self.toggleListening()
         }
@@ -170,7 +178,6 @@ final class ChatViewModel: ObservableObject {
     /// 답을 다 읽은 뒤 "Hey Cyan" 없이 바로 다음 질문 듣기 (7초 동안 말이 없으면 끝)
     private func startFollowUp() {
         guard followUpOn, GlassesManager.shared.connected, !listening, !busy else { return }
-        glassesMic = true
         wakeMode = true
         toggleListening()
         DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
@@ -314,7 +321,8 @@ final class ChatViewModel: ObservableObject {
             }
             do {
                 Speaker.shared.stop()
-                route = try AudioRouteManager.configure(micMode: glassesMic ? .bluetooth : settings.micMode)
+                _ = try AudioRouteManager.configure(micMode: micChoice == .phone ? .iphone : .bluetooth)
+                route = AudioDevices.applyMic(micChoice)
                 try streamer.start(localeID: settings.myLang.speechLocale, onDevice: settings.onDeviceSpeech)
                 Speaker.shared.pauseTarget = streamer
                 listening = true
@@ -377,7 +385,14 @@ struct ChatView: View {
                     Button { selecting = true; selected.removeAll() } label: { Label("선택해서 지우기", systemImage: "checkmark.circle") }
                         .disabled(vm.messages.isEmpty)
                     Toggle(isOn: $settings.speakChatReply) { Label("답변 자동으로 읽기", systemImage: "speaker.wave.2") }
-                    Toggle(isOn: $vm.glassesMic) { Label("안경(블루투스) 마이크로 듣기", systemImage: "eyeglasses") }
+                    Picker(selection: $vm.micChoice) {
+                        ForEach(AudioChoice.allCases) { c in Label(c.micTitle, systemImage: c.icon).tag(c) }
+                    } label: { Label("마이크", systemImage: "mic") }
+                    .pickerStyle(.menu)
+                    Picker(selection: $vm.speakerChoice) {
+                        ForEach(AudioChoice.allCases) { c in Label(c.speakerTitle, systemImage: c.icon).tag(c) }
+                    } label: { Label("답변 듣기", systemImage: "speaker.wave.2") }
+                    .pickerStyle(.menu)
                     Toggle(isOn: $vm.followUpOn) { Label("답 뒤에 이어서 듣기", systemImage: "arrow.triangle.2.circlepath") }
                 } label: {
                     // 설정의 AI 엔진 이름만 보여 줌 (따로 고르지 않음)
@@ -522,6 +537,9 @@ struct ChatView: View {
                     .buttonStyle(.bordered).tint(.purple)
                     if let b = glasses.battery { Text("🕶 \(b)%").font(.caption).foregroundStyle(.secondary) }
                 }
+            }
+            if vm.playingID != nil && !vm.outputInfo.isEmpty {
+                Text(vm.outputInfo).font(.caption2).foregroundStyle(.secondary)
             }
             if vm.listening && !vm.route.isEmpty {
                 Text(vm.route).font(.caption2).foregroundStyle(.secondary)
