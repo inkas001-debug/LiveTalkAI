@@ -43,8 +43,13 @@ final class SpokenLanguageDetector: @unchecked Sendable {
 
     /// Gemini에게 언어를 물어봄 → Lang (모르면 nil)
     static func ask(_ samples: [Float], rate: Double) async -> Lang? {
-        guard let key = KeychainStore.get(Engine.gemini.keychainKey)?.trimmed, !key.isEmpty else { return nil }
         let wav = VoiceMessage.wav16k(samples, rate: rate)
+        // OpenAI · DeepSeek: 받아쓴 글로 아이폰에서 언어 알아내기
+        if let e = AudioTranscriber.engine, e != .gemini {
+            guard let text = try? await AudioTranscriber.transcribe(wav, with: e) else { return nil }
+            return LanguageDetect.detect(text)
+        }
+        guard let key = KeychainStore.get(Engine.gemini.keychainKey)?.trimmed, !key.isEmpty else { return nil }
         let codes = Lang.all.map { "\($0.id) (\($0.englishName))" }.joined(separator: ", ")
         let prompt = "Which language is spoken in this audio? Answer with exactly one code from this list and nothing else: \(codes). If there is no clear speech, answer: none"
         let model = AppSettings.shared.translateModel(for: .gemini)

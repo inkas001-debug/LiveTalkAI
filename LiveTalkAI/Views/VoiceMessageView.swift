@@ -91,6 +91,8 @@ struct VoiceMessageView: View {
                             } icon: { Image(systemName: "headphones") }
                         }
                     }
+                    Text("소리 듣기: \(AudioTranscriber.engineName)" + (AudioTranscriber.engine == nil ? " (상대 언어로만 알아들어요)" : " · 언어 자동 감지"))
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("번역을 알림(팝업)으로도 보기", isOn: $vm.showNotice).font(.subheadline)
                     if !vm.status.isEmpty {
                         Text(vm.status).font(.footnote).foregroundStyle(.secondary)

@@ -271,7 +271,18 @@ final class VoiceMessage: ObservableObject {
 
     private func transcribe(_ wav: Data) async -> Item? {
         let s = AppSettings.shared
-        if KeychainStore.hasKey(.gemini) {
+        let e = AudioTranscriber.engine
+        // OpenAI · DeepSeek: 받아쓰기 → 아이폰에서 언어 알아내기 → 번역(설정 엔진)
+        if let e, e != .gemini {
+            if let text = try? await AudioTranscriber.transcribe(wav, with: e), !Self.isEmptyAnswer(text) {
+                let src = LanguageDetect.detect(text)
+                if src?.id == s.myLang.id { return Item(original: text, translated: text, language: s.myLang.name) }
+                let tr = (try? await TranslationService.translate(text, from: src ?? s.theirLang, to: s.myLang,
+                                                                  forward: true, detectSource: src == nil)) ?? ""
+                return Item(original: text, translated: tr, language: src?.name ?? "")
+            }
+        }
+        if e == .gemini || (e != nil && KeychainStore.hasKey(.gemini)) {
             if var r = try? await gemini(wav, model: s.translateModel(for: .gemini), to: s.myLang) {
                 // 번역이 내 언어가 아니면(예: 영어로 옴) 다시 번역
                 if let got = LanguageDetect.detect(r.translated), got.id != s.myLang.id {

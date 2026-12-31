@@ -104,7 +104,7 @@ final class InterpreterViewModel: ObservableObject {
     private var detectTimer: Timer?
     private var detecting = false
 
-    private var canAutoDetect: Bool { settings.autoDetectLang && KeychainStore.hasKey(.gemini) }
+    private var canAutoDetect: Bool { settings.autoDetectLang && AudioTranscriber.engine != nil }
 
     /// 시작할 때와, 말이 들리는데 한동안 글자가 안 나올 때 감지
     private func beginAutoDetect() {
