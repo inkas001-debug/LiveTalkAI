@@ -30,6 +30,13 @@ final class VoiceMessage: ObservableObject {
     @Published private(set) var connected = false
     @Published var items: [Item] = [] { didSet { saveList() } }
     @Published private(set) var playingID: UUID?
+    /// 번역을 알림(팝업)으로도 보여 줄지 (기본: 끔)
+    @Published var showNotice: Bool = UserDefaults.standard.bool(forKey: "vm.notice") {
+        didSet {
+            UserDefaults.standard.set(showNotice, forKey: "vm.notice")
+            if showNotice { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+        }
+    }
     private var player: AVAudioPlayer?
     private var playerDelegate: PlayerDelegate?
 
@@ -100,7 +107,7 @@ final class VoiceMessage: ObservableObject {
     func start(_ m: Mode) {
         stop()
         mode = m
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        if showNotice { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
         collector.reset(threshold: m == .mic ? 0.006 : 0.0025)
         // 매번 새 엔진 (스피커 모드에서 쓴 마이크 설정이 이어폰 모드를 막지 않게)
         engine = AVAudioEngine()
@@ -254,7 +261,7 @@ final class VoiceMessage: ObservableObject {
             if (try? wav.write(to: Self.folder.appendingPathComponent(name))) != nil { r.file = name }
             items.insert(r, at: 0)
             UIPasteboard.general.string = r.original
-            notify(r)
+            if showNotice { notify(r) }
             if running { status = "✓ 번역했어요 · 원문을 복사해 뒀어요" }
         }
     }

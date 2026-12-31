@@ -91,11 +91,12 @@ struct VoiceMessageView: View {
                             } icon: { Image(systemName: "headphones") }
                         }
                     }
+                    Toggle("번역을 알림(팝업)으로도 보기", isOn: $vm.showNotice).font(.subheadline)
                     if !vm.status.isEmpty {
                         Text(vm.status).font(.footnote).foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("시작한 뒤 탠덤·헬로톡으로 가서 음성 메시지를 재생하세요. 말이 끝나면 알림으로 번역이 뜨고 원문이 복사돼요. 그다음 Morago 키보드의 '복사한 상대 메시지 번역 · 답장 추천'을 누르면 돼요.")
+                    Text("시작한 뒤 탠덤·헬로톡으로 가서 음성 메시지를 재생하세요. 말이 끝나면 원문이 복사되고 번역은 이 목록에 남아요. 그다음 Morago 키보드의 '복사한 상대 메시지 번역 · 답장 추천'을 누르면 돼요.")
                 }
 
                 if !vm.items.isEmpty {
