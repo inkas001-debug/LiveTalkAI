@@ -43,6 +43,9 @@ final class VoiceMessage: ObservableObject {
     init() {
         if let d = try? Data(contentsOf: Self.listURL), let list = try? JSONDecoder().decode([Item].self, from: d) {
             items = list
+            // 예전에 잘못 저장된 'None' 같은 빈 메시지는 정리
+            let junk = Set(list.filter { Self.isEmptyAnswer($0.original) }.map(\.id))
+            if !junk.isEmpty { delete(junk) }
         }
     }
 
@@ -253,7 +256,7 @@ final class VoiceMessage: ObservableObject {
         status = "번역하는 중…"
         Task {
             let r = await transcribe(wav)
-            guard var r, !r.original.isEmpty else {
+            guard var r, !Self.isEmptyAnswer(r.original) else {
                 status = running ? "잘 안 들렸어요 · 다시 재생해 보세요" : status
                 return
             }
@@ -325,8 +328,18 @@ final class VoiceMessage: ObservableObject {
             }
             if let v = val("LANG:") { lang = v } else if let v = val("TEXT:") { text = v } else if let v = val("TR:") { tr = v }
         }
-        guard !text.isEmpty else { return nil }
+        guard !Self.isEmptyAnswer(text), !Self.isEmptyAnswer(tr) else { return nil }
         return Item(original: text, translated: tr, language: lang)
+    }
+
+    /// 말이 없을 때 AI가 보내는 답 (None, 없음, (silence) 등)
+    nonisolated static func isEmptyAnswer(_ s: String) -> Bool {
+        let t = s.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .。!！?？\"'()[]（）【】-—_*`~").union(.whitespacesAndNewlines))
+        if t.isEmpty { return true }
+        let empties: Set<String> = ["none", "n/a", "na", "null", "nil", "no speech", "silence", "no audio", "inaudible",
+                                    "unintelligible", "music", "noise", "background noise", "없음", "소리 없음", "음성 없음",
+                                    "无", "没有", "无语音", "なし", "無音", "sin voz", "nada"]
+        return empties.contains(t)
     }
 
     private func appleRecognize(_ wav: Data, locale: String) async throws -> String {
@@ -433,7 +446,7 @@ final class Collector: @unchecked Sendable {
             if loud { voiced += dur; quiet = 0 } else { quiet += dur }
             let total = Double(buf.count) / rate
             if quiet >= 1.3 || total >= 60 {
-                if voiced >= 0.4 { out = (buf, rate) }
+                if voiced >= 0.6 { out = (buf, rate) }
                 buf = []; speaking = false; voiced = 0; quiet = 0
                 level = false
             }
@@ -455,7 +468,7 @@ final class Collector: @unchecked Sendable {
     /// 멈출 때 말하던 중이면 그대로 넘김
     func flush() {
         lock.lock()
-        let out: ([Float], Double)? = (speaking && voiced >= 0.4) ? (buf, rate) : nil
+        let out: ([Float], Double)? = (speaking && voiced >= 0.6) ? (buf, rate) : nil
         buf = []; pre = []; speaking = false; voiced = 0; quiet = 0
         lock.unlock()
         if let out { onSegment?(out.0, out.1) }
