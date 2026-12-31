@@ -231,7 +231,7 @@ final class VoiceMessage: ObservableObject {
 
     // MARK: 소리 → 16 kHz 모노 WAV
 
-    static func wav16k(_ x: [Float], rate: Double) -> Data {
+    nonisolated static func wav16k(_ x: [Float], rate: Double) -> Data {
         let ratio = rate / 16000
         let n = max(0, Int(Double(x.count) / ratio))
         var pcm = Data(capacity: n * 2)
