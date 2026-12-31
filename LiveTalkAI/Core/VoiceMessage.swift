@@ -28,8 +28,14 @@ final class VoiceMessage: ObservableObject {
     @Published private(set) var connected = false
     @Published var items: [Item] = []
 
-    private let engine = AVAudioEngine()
-    private let silence = AVAudioPlayerNode()
+    private var engine = AVAudioEngine()
+    private var silence = AVAudioPlayerNode()
+    private var watchdog: Timer?
+    private var configObs: NSObjectProtocol?
+    private var lastFrames = 0
+    /// 소리 신호가 들어오는지 (마이크/화면 기록)
+    @Published private(set) var signal = false
+    @Published private(set) var level: Float = 0
     private let collector = Collector()
     private var interruptObs: NSObjectProtocol?
 
@@ -39,7 +45,10 @@ final class VoiceMessage: ObservableObject {
         stop()
         mode = m
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        collector.reset(threshold: m == .mic ? 0.012 : 0.004)
+        collector.reset(threshold: m == .mic ? 0.006 : 0.0025)
+        // 매번 새 엔진 (스피커 모드에서 쓴 마이크 설정이 이어폰 모드를 막지 않게)
+        engine = AVAudioEngine()
+        silence = AVAudioPlayerNode()
         collector.onSegment = { [weak self] samples, rate in
             Task { @MainActor in self?.process(samples, rate: rate) }
         }
@@ -49,16 +58,7 @@ final class VoiceMessage: ObservableObject {
         do {
             let s = AVAudioSession.sharedInstance()
             if m == .mic {
-                // 다른 앱이 음성을 재생해도 끊기지 않게 섞어서 씀
-                try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker])
-                try s.setActive(true)
-                let input = engine.inputNode
-                let fmt = input.outputFormat(forBus: 0)
-                guard fmt.sampleRate > 0 else { throw NSError(domain: "Morago", code: 1, userInfo: [NSLocalizedDescriptionKey: "마이크를 쓸 수 없어요"]) }
-                input.removeTap(onBus: 0)
-                let c = collector
-                input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { buf, _ in c.feed(buf) }
-                try engine.start()
+                try startMic()
                 status = "🎤 듣는 중 · 채팅 앱에서 음성 메시지를 스피커로 재생하세요"
             } else {
                 // 앱이 뒤에서도 계속 돌도록 소리 없는 재생을 켜 둠
@@ -79,13 +79,69 @@ final class VoiceMessage: ObservableObject {
             }
             observeInterruptions()
             running = true
+            startWatchdog()
         } catch {
             status = "시작하지 못했어요: \(error.localizedDescription)"
             stop()
         }
     }
 
+    /// 다른 앱이 음성을 재생해도 끊기지 않게 섞어서 씀
+    private func startMic() throws {
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+        try s.setActive(true)
+        let input = engine.inputNode
+        let fmt = input.outputFormat(forBus: 0)
+        guard fmt.sampleRate > 0 else { throw NSError(domain: "Morago", code: 1, userInfo: [NSLocalizedDescriptionKey: "마이크를 쓸 수 없어요"]) }
+        input.removeTap(onBus: 0)
+        let c = collector
+        input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { buf, _ in c.feed(buf) }
+        engine.prepare()
+        try engine.start()
+        if configObs == nil {
+            // 소리 경로가 바뀌면(이어폰·다른 앱 재생) 엔진이 멈추므로 다시 켬
+            configObs = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.revive() }
+            }
+        }
+    }
+
+    /// 멈춘 소리 받기를 다시 켬
+    private func revive() {
+        guard running else { return }
+        if mode == .mic {
+            if !engine.isRunning {
+                engine.inputNode.removeTap(onBus: 0)
+                engine = AVAudioEngine()
+                try? startMic()
+            }
+        } else {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            if !engine.isRunning { try? engine.start() }
+            if !silence.isPlaying { silence.play() }
+        }
+    }
+
+    /// 2초마다: 엔진이 멈췄으면 다시 켜고, 소리 신호가 들어오는지 표시
+    private func startWatchdog() {
+        watchdog?.invalidate()
+        lastFrames = collector.frames
+        watchdog = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.running else { return }
+                self.revive()
+                let f = self.collector.frames
+                self.signal = f > self.lastFrames
+                self.lastFrames = f
+                self.level = self.collector.peak
+            }
+        }
+    }
+
     func stop() {
+        watchdog?.invalidate(); watchdog = nil
+        signal = false
         collector.flush()
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
@@ -148,7 +204,16 @@ final class VoiceMessage: ObservableObject {
     private func transcribe(_ wav: Data) async -> Item? {
         let s = AppSettings.shared
         if KeychainStore.hasKey(.gemini) {
-            if let r = try? await gemini(wav, model: s.translateModel(for: .gemini), to: s.myLang) { return r }
+            if var r = try? await gemini(wav, model: s.translateModel(for: .gemini), to: s.myLang) {
+                // 번역이 내 언어가 아니면(예: 영어로 옴) 다시 번역
+                if let got = LanguageDetect.detect(r.translated), got.id != s.myLang.id {
+                    let src = LanguageDetect.detect(r.original) ?? s.theirLang
+                    if let t = try? await TranslationService.translate(r.original, from: src, to: s.myLang, forward: true, detectSource: true) {
+                        r.translated = t
+                    }
+                }
+                return r
+            }
         }
         // 애플: 상대 언어로 받아쓰고 번역
         guard let text = try? await appleRecognize(wav, locale: s.theirLang.speechLocale), !text.isEmpty else { return nil }
@@ -159,11 +224,11 @@ final class VoiceMessage: ObservableObject {
     private func gemini(_ wav: Data, model: String, to: Lang) async throws -> Item? {
         guard let key = KeychainStore.get(Engine.gemini.keychainKey)?.trimmed, !key.isEmpty else { return nil }
         let prompt = """
-        This is a voice message from a chat app. Transcribe exactly what is said in its original language, then translate it into \(to.englishName).
+        This is a voice message from a chat app. Transcribe exactly what is said in its original language, then translate it into \(to.englishName) (\(to.name)). The TR line MUST be written in \(to.englishName).
         Answer in exactly 3 plain lines, no other text:
         LANG: language name in \(to.englishName)
         TEXT: the transcription
-        TR: the translation
+        TR: the translation in \(to.englishName)
         If there is no speech, answer only: NONE
         """
         let body: [String: Any] = [
@@ -265,6 +330,11 @@ final class Collector: @unchecked Sendable {
     private var voiced = 0.0
     private var quiet = 0.0
     private var threshold: Float = 0.01
+    private var _frames = 0
+    private var _peak: Float = 0
+    var frames: Int { lock.lock(); defer { lock.unlock() }; return _frames }
+    /// 최근 2초 가장 큰 소리 (읽으면 0으로)
+    var peak: Float { lock.lock(); defer { lock.unlock() }; let p = _peak; _peak = 0; return p }
 
     func reset(threshold t: Float) {
         lock.lock(); defer { lock.unlock() }
@@ -285,6 +355,8 @@ final class Collector: @unchecked Sendable {
         var out: ([Float], Double)?
         var level: Bool?
         lock.lock()
+        _frames += n
+        _peak = max(_peak, rms)
         rate = b.format.sampleRate
         let loud = rms > threshold
         if speaking {

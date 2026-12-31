@@ -17,6 +17,15 @@ struct VoiceMessageView: View {
                             Spacer()
                             Button("멈추기", role: .destructive) { vm.stop() }.buttonStyle(.bordered)
                         }
+                        // 소리 신호 표시 (안 들어오면 원인을 알 수 있게)
+                        HStack(spacing: 8) {
+                            Text(vm.mode == .broadcast ? (vm.connected ? "화면 기록 연결됨" : "화면 기록 연결 안 됨") : "마이크 켜짐")
+                                .font(.caption).foregroundStyle(vm.mode == .broadcast && !vm.connected ? Color.orange : Color.secondary)
+                            Spacer()
+                            Text(vm.signal ? "소리 신호 받는 중" : "소리 신호 없음").font(.caption)
+                                .foregroundStyle(vm.signal ? Color.green : Color.orange)
+                            ProgressView(value: Double(min(1, vm.level * 12))).frame(width: 60)
+                        }
                         if vm.mode == .broadcast && !vm.connected {
                             HStack {
                                 BroadcastPicker().frame(width: 56, height: 56)
