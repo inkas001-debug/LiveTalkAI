@@ -121,10 +121,20 @@ final class ChatViewModel: ObservableObject {
     @Published var errorMessage: String?
 
     private let streamer = SpeechStreamer()
+    /// 🕶 안경(블루투스) 마이크로 듣기
+    @Published var glassesMic: Bool = UserDefaults.standard.bool(forKey: "chat.glassesMic") {
+        didSet { UserDefaults.standard.set(glassesMic, forKey: "chat.glassesMic") }
+    }
+    @Published var route = ""
     private let settings = AppSettings.shared
 
     init() {
         load()
+        // 안경이 AI 사진을 보내면 대화 첨부로
+        GlassesManager.shared.onAIImage = { [weak self] img in
+            self?.attachments.append(img)
+            if self?.input.trimmed.isEmpty ?? false { self?.input = "이 사진에 뭐가 보여? 짧게 설명해 줘." }
+        }
         streamer.silenceInterval = 1.5
         streamer.onPartial = { [weak self] text in
             MainActor.assumeIsolated { self?.partial = text }
@@ -205,7 +215,7 @@ final class ChatViewModel: ObservableObject {
             }
             do {
                 Speaker.shared.stop()
-                try AudioRouteManager.configure(micMode: settings.micMode)
+                route = try AudioRouteManager.configure(micMode: glassesMic ? .bluetooth : settings.micMode)
                 try streamer.start(localeID: settings.myLang.speechLocale, onDevice: settings.onDeviceSpeech)
                 Speaker.shared.pauseTarget = streamer
                 listening = true
@@ -246,6 +256,8 @@ struct ChatView: View {
     @State private var selected = Set<UUID>()
     @State private var showList = false
     @State private var confirmDelete = false
+    @State private var showGlasses = false
+    @ObservedObject private var glasses = GlassesManager.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -261,6 +273,7 @@ struct ChatView: View {
                     Button { selecting = true; selected.removeAll() } label: { Label("선택해서 지우기", systemImage: "checkmark.circle") }
                         .disabled(vm.messages.isEmpty)
                     Toggle(isOn: $settings.speakChatReply) { Label("답변 자동으로 읽기", systemImage: "speaker.wave.2") }
+                    Toggle(isOn: $vm.glassesMic) { Label("안경(블루투스) 마이크로 듣기", systemImage: "eyeglasses") }
                 } label: {
                     // 설정의 AI 엔진 이름만 보여 줌 (따로 고르지 않음)
                     HStack(spacing: 3) {
@@ -268,6 +281,10 @@ struct ChatView: View {
                         Image(systemName: "ellipsis.circle")
                     }
                     .font(.footnote)
+                }
+                // AI 안경
+                Button { showGlasses = true } label: {
+                    Image(systemName: "eyeglasses").foregroundStyle(glasses.connected ? Color.purple : Color.secondary)
                 }
                 // 대화 목록
                 Button { showList = true } label: { Image(systemName: "bubble.left.and.bubble.right") }
@@ -277,6 +294,7 @@ struct ChatView: View {
             }
         }
         .sheet(isPresented: $showList) { ChatListView(vm: vm) }
+        .sheet(isPresented: $showGlasses) { GlassesView() }
         .confirmationDialog("고른 \(selected.count)개 메시지를 지울까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("삭제", role: .destructive) { vm.deleteMessages(selected); selected.removeAll(); selecting = false }
             Button("취소", role: .cancel) {}
@@ -389,6 +407,19 @@ struct ChatView: View {
                     }
                     .padding(.horizontal)
                 }
+            }
+            if glasses.connected {
+                HStack(spacing: 10) {
+                    Button { glasses.takeAIPhoto() } label: {
+                        Label(glasses.waitingPhoto ? "안경이 찍는 중…" : "안경으로 찍어서 묻기", systemImage: "camera.viewfinder")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered).tint(.purple)
+                    if let b = glasses.battery { Text("🕶 \(b)%").font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            if vm.listening && !vm.route.isEmpty {
+                Text(vm.route).font(.caption2).foregroundStyle(.secondary)
             }
             if vm.listening {
                 Text(vm.partial.isEmpty ? "듣는 중… (다 말하면 마이크 버튼을 다시 누르세요)" : vm.partial)

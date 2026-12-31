@@ -23,6 +23,9 @@ targets:
         embed: true
       - target: MoragoBroadcast
         embed: true
+      - framework: Vendor/QCSDK.framework
+        embed: false
+      - sdk: CoreBluetooth.framework
     info:
       path: LiveTalkAI/Info.plist
       properties:
@@ -34,6 +37,8 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         UIBackgroundModes:
           - audio
+          - bluetooth-central
+        NSBluetoothAlwaysUsageDescription: AI 안경을 연결해 사진을 찍고 상태를 보기 위해 블루투스를 사용합니다.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -60,6 +65,9 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
         ENABLE_BITCODE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: LiveTalkAI/Glasses/Morago-Bridging-Header.h
+        FRAMEWORK_SEARCH_PATHS: ["$(inherited)", "$(PROJECT_DIR)/Vendor"]
+        OTHER_LDFLAGS: ["$(inherited)", "-ObjC"]
   MoragoKeyboard:
     type: app-extension
     platform: iOS
